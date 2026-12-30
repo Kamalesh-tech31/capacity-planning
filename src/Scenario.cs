@@ -123,12 +123,19 @@ public partial class Planner {
     }
     bool IsH {get{return resourceBox.SelectedIndex==3||resourceBox.SelectedIndex==4;}}
     PointValue At(int[] raw,MonthPlan p,int key){
+        if(key==14){
+            int adjusted=Adjusted(raw)[5];
+            return raw[29]<0?new PointValue{Original=raw[5],Need=adjusted,Cap=-1}:Service(raw[5],adjusted,raw[29],0,0);
+        }
         var original=growth==0?p:new MonthPlan(raw,true,orders,shifts,p.Month);
         decimal need=key==3?p.North.Sum():key==4?p.South.Sum():p.Lines[key].demand;
         decimal before=key==3?original.North.Sum():key==4?original.South.Sum():original.Lines[key].demand;
         decimal cap=p.Lines[key].capacity;
         decimal sent=key==3||key==4?p.Transfer:0;
-        decimal effective=cap+(key==3?sent:-sent);
+        return Service(before,need,cap,sent,key==3?sent:-sent);
+    }
+    static PointValue Service(decimal before,decimal need,decimal cap,decimal sent,decimal support){
+        decimal effective=cap+support;
         return new PointValue{Original=before,Need=need,Cap=cap,Sent=sent,Cover=Math.Min(need,effective),
             Spare=Math.Max(0,effective-need),Short=Math.Max(0,need-effective)};
     }

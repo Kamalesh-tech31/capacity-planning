@@ -9,9 +9,9 @@ using System.Windows.Media;
 using System.Windows.Shapes;
 
 public partial class Planner {
-    static readonly string[] navIds={"Overview","Inputs","Details","Annual","History"};
-    static readonly string[] navTitles={"Overview","What-if Analysis","Breakdown","Annual Heatmap","Revision History"};
-    static readonly string[] pages={"Summary","Editor","Report","Year","Log"};
+    static readonly string[] navIds={"Overview","Inputs","Details","Annual","History","RulesNav"};
+    static readonly string[] navTitles={"Overview","What-if Analysis","Breakdown","Annual Heatmap","Revision History","Logic & Rules"};
+    static readonly string[] pages={"Summary","Editor","Report","Year","Log","Rules"};
     static readonly string[] glyphs={
         "M2,2 H9 V9 H2 Z M13,2 H20 V9 H13 Z M2,13 H9 V20 H2 Z M13,13 H20 V20 H13 Z",
         "M2,5 H8 M12,5 H20 M2,16 H13 M17,16 H20 M8,2 H12 V8 H8 Z M13,13 H17 V19 H13 Z",
@@ -22,7 +22,8 @@ public partial class Planner {
         "M2,20 V13 H6 V20 Z M9,20 V8 H13 V20 Z M16,20 V2 H20 V20 Z",
         "M2,11 A9,9 0 1 0 20,11 A9,9 0 1 0 2,11 M11,11 L15,6",
         "M11,2 L21,20 H1 Z M11,8 V13 M11,16 V17",
-        "M2,11 A9,9 0 1 0 20,11 A9,9 0 1 0 2,11 M6,11 L10,15 16,8"
+        "M2,11 A9,9 0 1 0 20,11 A9,9 0 1 0 2,11 M6,11 L10,15 16,8",
+        "M2,3 H8 L11,5 14,3 H20 V18 H14 L11,20 8,18 H2 Z M11,5 V20"
     };
     static UIElement Symbol(int icon,string color){
         var canvas=new Canvas{Width=22,Height=22,VerticalAlignment=VerticalAlignment.Center};
@@ -78,7 +79,7 @@ public partial class Planner {
             b.ToolTip=navTitles[i]+"   Ctrl+"+(i+1);
             b.HorizontalContentAlignment=HorizontalAlignment.Left;
             var content=new StackPanel{Orientation=Orientation.Horizontal};
-            content.Children.Add(Symbol(i==4?5:i,Navy));
+            content.Children.Add(Symbol(i==5?10:i==4?5:i,Navy));
             content.Children.Add(new TextBlock{Text=navTitles[i],Margin=new Thickness(12,0,0,0),Foreground=Ink(Dark),FontSize=14});
             b.Content=content;
             AutomationProperties.SetName(b,navTitles[i]);
@@ -101,7 +102,7 @@ public partial class Planner {
             card.Width=split?Math.Min(320,w*.267):Double.NaN;
             card.Margin=split?new Thickness(14,0,0,14):new Thickness(0,0,0,14);
             Grid.SetColumn(card,split?1:0);Grid.SetRow(card,split?0:1);
-            compact=w<600;
+            compact=w<600;if(tab==5)LayoutRules(w);
             heatColumns=w>=880?12:w>=510?6:w>=365?3:2;
             ArrangeFilters();SizeChart();Draw();if(tab==4)ShowHistory();if(tab==2)DrawBreakdown();
         };
@@ -133,14 +134,14 @@ public partial class Planner {
         for(int i=0;i<pages.Length;i++){
             bool selected=tab==i;
             var b=Btn(navIds[i]);
-            b.IsEnabled=source!=null||i==0||i==4;
+            b.IsEnabled=source!=null||i==0||i>=4;
             b.Background=Ink(selected?"#C5E4FF":"Transparent");
             string color=selected?Navy:"#F1F7FF";
             var body=(StackPanel)b.Content;
             ((TextBlock)body.Children[1]).Foreground=Ink(color);
             ((Path)((Canvas)body.Children[0]).Children[0]).Stroke=Ink(color);
             AutomationProperties.SetItemStatus(b,selected?"Current page":"");
-            Ui<FrameworkElement>(pages[i]).Visibility=selected&&(source!=null||i==4)&&(i==1||invalid<0)?Visibility.Visible:Visibility.Collapsed;
+            Ui<FrameworkElement>(pages[i]).Visibility=selected&&(source!=null||i>=4)&&(i==1||i==5||invalid<0)?Visibility.Visible:Visibility.Collapsed;
         }
         ShowStart();
         Txt("PageTitle").Text=tab==0?"Capacity overview":navTitles[tab];
@@ -148,7 +149,7 @@ public partial class Planner {
         Txt("Draft").Text=source==null?"":dirty?"Temporary scenario":trialTitle;
         Ui<WrapPanel>("Heading").Visibility=tab==2||(tab==0&&source==null)?Visibility.Collapsed:Visibility.Visible;
         var icon=Ui<Viewbox>("PageIcon");
-        if(!Equals(icon.Tag,tab)){icon.Child=Symbol(tab==4?5:tab,Ocean);icon.Tag=tab;}
+        if(!Equals(icon.Tag,tab)){icon.Child=Symbol(tab==5?10:tab==4?5:tab,Ocean);icon.Tag=tab;}
         Ui<StackPanel>("OptionsBody").Visibility=tab==0&&source!=null?Visibility.Visible:Visibility.Collapsed;
         var dock=Ui<WrapPanel>("TuningDock");
         var panel=Ui<WrapPanel>("Tuning");
@@ -163,7 +164,7 @@ public partial class Planner {
         if(month.Parent!=host){((Panel)month.Parent).Children.Remove(month);host.Children.Insert(0,month);}
         if(host==dock)month.Width=132;
         Ui<WrapPanel>("TrialActions").Visibility=tab==1?Visibility.Visible:Visibility.Collapsed;
-        panel.Visibility=tab==4||source==null?Visibility.Collapsed:Visibility.Visible;
+        panel.Visibility=tab>=4||source==null?Visibility.Collapsed:Visibility.Visible;
         ArrangeFilters();
         if(tab==1)DrawTrial();else Txt("Impact").Text="";
         SizeChart();if(tab==4)ShowHistory();
@@ -226,6 +227,7 @@ public partial class Planner {
                     string display=v.capacity==0?(v.demand==0?"Idle":"Short"):v.Gap==0?"Full":v.Use;
                     var tile=new Button{ToolTip=text,Content=Label(display,12,v.Gap<0?Warn:Green,true),
                         Background=Ink(v.Gap<0?"#FFE3E6":v.Gap==0?"#C9EBD8":Pale),Padding=new Thickness(1),Margin=new Thickness(2)};
+                    if(tab==3&&line==ruleLine&&m==ruleMonth)ruleCell=tile;
                     AutomationProperties.SetName(tile,text);
                     tile.Click+=delegate{OpenLine(line,m);};
                     Grid.SetRow(tile,r+1);Grid.SetColumn(tile,j+1);grid.Children.Add(tile);

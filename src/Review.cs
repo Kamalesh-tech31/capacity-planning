@@ -20,7 +20,7 @@ public partial class Planner {
         return x;
     }
     static readonly int[][] permutations={new[]{0,1,2},new[]{0,2,1},new[]{1,0,2},new[]{1,2,0},new[]{2,0,1},new[]{2,1,0}};
-    int[][] parsedDemand;
+    int[][] parsedDemand,parsedInputs;
     readonly System.Collections.Generic.Dictionary<string,string> importTrace=new System.Collections.Generic.Dictionary<string,string>();
     static string Totals(int[][] data){
         int l=data.Sum(row=>Lcv(row)),a=data.Sum(row=>AutoTotal(row)),p=data.Sum(row=>Psb(row));
@@ -158,7 +158,7 @@ public partial class Planner {
         monthPick.SelectionChanged+=delegate{refresh();};
         apply.Click+=delegate{
             if(checkedRows==null)return;
-            parsedDemand=capacityOnly?null:CopyPlan(data);
+            parsedInputs=CopyPlan(data);parsedDemand=capacityOnly?null:parsedInputs;
             for(int m=0;m<12;m++)data[m]=checkedRows[m];
             window.DialogResult=true;
         };
@@ -188,18 +188,22 @@ public partial class Planner {
         }
         return new Border{Child=grid,Background=Ink(header?Navy:changed?"#FFF0CF":alternate?"#EFF5FB":"White")};
     }
+    static readonly string[] deckIds={"MHCV/H4TOTAL","MHCV/H6TOTAL","Variant/H64","Variant/A4","MHCV/A6TOTAL","PSB/H2","PSB/H4","PSB/H6","LCV/P15","LCV/ZD30","PSB/A6","PSB/P15","MHCV/ZD30ENGINE","Summary/SPDENG","Summary/CYLBLOCKFORSPD","PSB/ZD30"};
     void TraceDemand(StackPanel panel,int[] original,int[] proposed,bool deck){
         panel.MinWidth=740;panel.Margin=new Thickness(0,12,0,0);
         int[] widths={18,42,11,11,18};
         panel.Children.Add(DetailLine(new[]{"Input","Source","Parsed","Proposed","Counts toward"},widths,true));
-        string[] ids={"MHCV/H4TOTAL","MHCV/H6TOTAL","Variant/H64","Variant/A4","MHCV/A6TOTAL","PSB/H2","PSB/H4","PSB/H6","LCV/P15","LCV/ZD30","PSB/A6","PSB/P15","MHCV/ZD30ENGINE","Summary/SPDENG","Summary/CYLBLOCKFORSPD","PSB/ZD30"};
+
         for(int j=0;j<demandFields.Length;j++){
             int i=demandFields[j];string at;
-            if(!importTrace.TryGetValue(deck?ids[j]:i.ToString(),out at))at=deck?"Optional row absent · zero":"Workbook / mapped field";
+            if(!importTrace.TryGetValue(deck?deckIds[j]:i.ToString(),out at))at=deck?"Optional row absent · zero":"Workbook / mapped field";
             if(deck&&i==1)at+=" less H6 4V";
-            string group=i==27||i==28?"Reference only":i<5||i==24?"Auto":i<=7?"PSB":"LCV";
+            string group=DemandGroup(i);
             panel.Children.Add(DetailLine(new[]{FieldTitle(i),at,Num(original[i]),Num(proposed[i]),group},widths,false,j%2==0,original[i]!=proposed[i]));
         }
+    }
+    static string DemandGroup(int i){
+        return i==27||i==28?"Reference only":i<5||i==24?"Auto":i<=7?"PSB":"LCV";
     }
     static string FieldTitle(int i){
         if(i==16)return "P15 (base)";

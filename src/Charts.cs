@@ -24,6 +24,10 @@ public partial class Planner {
         string fill=group.Children.Count==5?"#FFF0F2":color==Green?"#E3F4EC":group.Children.Count<2?"#E3EDFD":"#E1F1FC";
         var body=Figure(caption,value,"",color,compact||value.Length>8?19:23);
         ((TextBlock)body.Children[0]).FontSize=13;
+        int metric=group.Children.Count;
+        var action=CalculationButton(resourceBox.SelectedIndex,metric,caption);
+        metricButtons[metric]=action;
+        body.Children.Add(action);
         group.Children.Add(Tile(body,fill,9));
     }
     void ShowPlan(MonthPlan[] year,int m,int key){
@@ -59,7 +63,7 @@ public partial class Planner {
     }
     void Draw(){
         if(detail!=null)detail.IsOpen=false;
-        if(source==null||invalid>=0||tab==1||tab==2||tab==4||edits[11]==null)return;
+        if(source==null||invalid>=0||tab==1||tab==2||tab>=4||edits[11]==null)return;
         int m=period.SelectedIndex,key=resourceBox.SelectedIndex;
         if(key<0||m<0)return;
         var rows=edits.Select(ParseRow).ToArray();

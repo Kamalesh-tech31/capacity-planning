@@ -67,11 +67,14 @@ public partial class Planner {
         Btn("Sample").Click+=delegate{ImportFile(SamplePath,false,false,true);};
         Btn("StartCapacity").Click+=delegate{Pick(true);};
         Btn("StartDemand").Click+=delegate{Pick();};
-        Btn("Reset").Click+=delegate{int m=period.SelectedIndex;Reset(m);Array.Copy(baseShifts,Slot(0,m),shifts,Slot(0,m),resources.Length);ShowMonth();};
+        Btn("Reset").Click+=delegate{int m=period.SelectedIndex;Reset(m);ResetMonthEvidence(m);if(scenarioValues!=null)dirty=true;Array.Copy(baseShifts,Slot(0,m),shifts,Slot(0,m),resources.Length);ShowMonth();};
         BuildNavigation();
 
 
         PreviewKeyDown+=delegate(object sender,KeyEventArgs e){
+            if(Keyboard.Modifiers==ModifierKeys.Control&&e.Key>=Key.D1&&e.Key<=Key.D6){
+                Navigate(e.Key-Key.D1);e.Handled=true;return;
+            }
             if(e.Key==Key.Escape){
                 if(detail!=null&&detail.IsOpen)detail.IsOpen=false;
                 else if(smallWindow)ToggleRail(false);
@@ -242,12 +245,16 @@ public partial class Planner {
         return b;
     }
     void Navigate(int n){
-        if(source==null&&n!=4)n=0;
-        if(invalid>=0&&n!=1){Notice("Correct invalid values in What-if Analysis first.");n=1;}
+        if(n==5){
+            if(tab==5){if(smallWindow)ToggleRail(false);return;}
+            CaptureReturn();
+        }
+        if(source==null&&n<4)n=0;
+        if(invalid>=0&&n!=1&&n!=5){Notice("Correct invalid values in What-if Analysis first.");n=1;}
         if(smallWindow)ToggleRail(false);
         if(n!=2&&detail!=null)detail.IsOpen=false;
-        if(n==1&&tab!=1)Ui<ComboBox>("ImpactLine").SelectedIndex=resourceBox.SelectedIndex;
-        tab=n;if(n==2&&source!=null)Calculate();SwitchPage();
+        if(n==1&&tab!=1&&tab!=5)Ui<ComboBox>("ImpactLine").SelectedIndex=resourceBox.SelectedIndex;
+        tab=n;if(n==5)BuildRules();if(n==2&&source!=null)Calculate();SwitchPage();
         period.IsEnabled=Btn("Sample").IsEnabled=source!=null;
         Viewport.ScrollToTop();
         Draw();
@@ -268,7 +275,7 @@ public partial class Planner {
         ImportFile(dialog.FileName,capacity&&!full,full,true,dialog.FilterIndex==(capacity?2:4));
     }
     void Activate(int[][] demand,string file){
-        scenarioDemand=scenarioCapacity=null;sample=demand;dirty=false;trialTitle="Working plan";baseline=CopyPlan(sample??source);
+        scenarioEvidence=null;scenarioValues=null;baselineVersion=loadedVersion=RuleVersion;scenarioDemand=scenarioCapacity=null;sample=demand;dirty=false;trialTitle="Working plan";baseline=CopyPlan(sample??source);
         CaptureSettings();SetGrowth(0);baseShifts=Schedule(3);shifts=Schedule(3);baseGrowth=0;
         Ui<CheckBox>("Filter").IsChecked=false;
         for(int m=0;m<12;m++)Reset(m);
@@ -281,7 +288,10 @@ public partial class Planner {
     void AcceptImport(int[][] rows,string path,bool capacity,bool full,string note){
         string file=Path.GetFileName(path);
         scenarioHistory=false;
-        if(capacity||full)SaveCapacity(rows,path);
+        var evidence=ImportEvidence(rows,file,capacity,full);
+        if(capacity||full)SaveCapacity(rows,path,evidence);
+        else baseEvidence=evidence;
+        scenarioEvidence=null;parsedInputs=null;
         if(capacity&&source==null){Notice("");Record("Capacity import",file,false);Navigate(0);Btn("StartDemand").Focus();return;}
         if(savedCapacity==null)throw new InvalidDataException("Import capacity before demand.");
         if(!capacity&&!full)for(int m=0;m<12;m++)foreach(int i in capacityFields)rows[m][i]=savedCapacity[m][i];
@@ -321,16 +331,16 @@ public partial class Planner {
                     return;
                 }
             }
-            parsedDemand=null;importTrace.Clear();string mappedNote="";int[][] rows;
+            parsedInputs=parsedDemand=null;importTrace.Clear();mappedImport=mapping;string mappedNote="";int[][] rows;
             if(mapping){
                 var sheets=await Task.Run(()=>ReadMappingSheets(path));
                 rows=MapFields(sheets,current,capacity,out mappedNote);
                 if(rows==null){Notice("Mapping cancelled. Working plan unchanged.");return;}
             }else rows=await Task.Run(()=>{
-                if(full)return ReadBook(path);
+                if(full)return ReadBookInputs(path,null,importTrace);
                 if(capacity){
                     var copy=CopyPlan(current);
-                    ReadCapacity(path,copy);return copy;
+                    ReadCapacity(path,copy,importTrace);return copy;
                 }
                 if(ext==".pptx"||ext==".ppt")return ParsePowerPoint(path,current,importTrace);
                 return ParseDemand(path,current,importTrace);

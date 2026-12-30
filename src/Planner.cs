@@ -51,9 +51,10 @@ public partial class Planner : Window {
     static int[][] ParseDemand(string file,int[][] source,System.Collections.Generic.Dictionary<string,string> trace){
         var data=CopyPlan(source,true);
         var names=new[]{"Period","AutoH4","AutoH6_2V","AutoH6_4V","A4","A6","PSB_H2","PSB_H4","PSB_H6","P15","ZD30","PSB_A6","PSB_P15","MHCV_ZD30","SPD_Eng","SPD_Blocks","PSB_ZD30"};
-        var records=WorkbookRows(file,"DEMAND").Where(r=>r.Any(c=>!String.IsNullOrWhiteSpace(c)))
+        var locations=new Dictionary<string[],string>();
+        var records=WorkbookRows(file,"DEMAND",locations).Where(r=>r.Any(c=>!String.IsNullOrWhiteSpace(c)))
             .SkipWhile(r=>!InputHeader(r,"DEMAND")).Take(14).ToArray();
-        if(records.Length==0&&Path.GetExtension(file).Equals(".xlsx",StringComparison.OrdinalIgnoreCase))return ReadBookInputs(file,source);
+        if(records.Length==0&&Path.GetExtension(file).Equals(".xlsx",StringComparison.OrdinalIgnoreCase))return ReadBookInputs(file,source,trace);
         if(records.Length!=13)throw new InvalidDataException("Expected a Period header and 12 monthly demand rows.");
         var keys=names.Select(ImportKey).ToArray();
         var headers=records[0].Select(ImportKey).ToArray();
@@ -68,6 +69,7 @@ public partial class Planner : Window {
             for(int j=1;j<names.Length;j++){
                 if(trace!=null)trace[demandFields[j-1].ToString()]=columns[j]<0?"Optional column absent · zero":names[j]+"  /  column "+(columns[j]+1);
                 if(columns[j]<0)continue;
+                if(trace!=null&&locations.ContainsKey(row))trace[demandFields[j-1]+"@"+m]=locations[row]+" · "+trace[demandFields[j-1].ToString()];
                 data[m][demandFields[j-1]]=Units(row[columns[j]],names[j]+" "+MonthKey(m));
             }
         }
@@ -79,7 +81,7 @@ public partial class Planner : Window {
         return XmlPart(zip,"xl/"+name+".xml");
     }
     static int[][] ReadBook(string file) {return ReadBookInputs(file,null);}
-    static int[][] ReadBookInputs(string file,int[][] capacity) {
+    static int[][] ReadBookInputs(string file,int[][] capacity,Dictionary<string,string> trace=null) {
         var source=new int[12][];
         using(var stream=File.Open(file,FileMode.Open,FileAccess.Read,FileShare.ReadWrite))
         using(var zip=new ZipArchive(stream,ZipArchiveMode.Read)) {
@@ -121,7 +123,17 @@ public partial class Planner : Window {
                     bool four=label.Contains("H6 4V");
                     if(four!=(r==24 || r==25) || (r<13)!=label.StartsWith("H4"))
                         throw new InvalidDataException("Review Auto variant at C"+r);
-                    x[r<13?0:four?2:1]+=qty(4,a+r);
+                    int index=r<13?0:four?2:1;
+                    int value=qty(4,a+r);x[index]+=value;
+                    if(trace!=null){
+                        string key=index+"@"+m;
+                        trace[key]=(trace.ContainsKey(key)?trace[key]+" + ":"Sheet 4 · ")+a+r+" ("+Num(value)+")";
+                    }
+                }
+                if(trace!=null){
+                    foreach(int i in demandFields)if(i>=3)trace[i+"@"+m]="Legacy combined fields · no separate input";
+                    foreach(int i in new[]{3,4,16,17})trace[i+"@"+m]="Sheet 2 · "+b+(i<5?i+8:i-13)+(i==3?"":" · pooled");
+                    for(int j=0;j<3;j++)trace[(5+j)+"@"+m]="Sheet 3 · "+a+(3+j);
                 }
                 x[3]=qty(2,b+"11");x[4]=qty(2,b+"12");
                 for(int j=0;j<3;j++) x[5+j]=qty(3,a+(3+j));
@@ -129,7 +141,7 @@ public partial class Planner : Window {
                 x[29]=-1;
             }
         }
-        if(capacity==null)ReadCapacity(file,source);
+        if(capacity==null)ReadCapacity(file,source,trace);
         else for(int m=0;m<12;m++)foreach(int i in capacityFields)source[m][i]=capacity[m][i];
         return source;
     }

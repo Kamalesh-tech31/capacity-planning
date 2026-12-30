@@ -12,6 +12,6 @@ try {
     if($Preview -and !$Demo){$options="/out:$dest\EnginePlanner-Breakdown.exe"}
     if($CapacityPreview -and !$Demo){$options="/out:$dest\EnginePlanner-Capacity.exe"}
     if($PreviewScroll -and !$Demo){$options="/out:$dest\EnginePlanner.exe"}
-    & "$f\csc.exe" /nologo /platform:x86 /target:winexe $options /codepage:65001 "/lib:$f\WPF" /reference:PresentationCore.dll,PresentationFramework.dll,WindowsBase.dll,System.Xaml.dll,System.IO.Compression.dll,System.Xml.Linq.dll,System.Data.dll /resource:Dashboard.xaml,Dashboard.xaml Planner.cs Dashboard.cs Charts.cs Monthly.cs Workspace.cs Imports.cs Review.cs Scenario.cs History.cs Mapping.cs Breakdown.cs Capacity.cs
+    & "$f\csc.exe" /nologo /platform:x86 /target:winexe $options /codepage:65001 "/lib:$f\WPF" /reference:PresentationCore.dll,PresentationFramework.dll,WindowsBase.dll,System.Xaml.dll,System.IO.Compression.dll,System.Xml.Linq.dll,System.Data.dll /resource:Dashboard.xaml,Dashboard.xaml Planner.cs Dashboard.cs Charts.cs Monthly.cs Workspace.cs Imports.cs Review.cs Scenario.cs History.cs Mapping.cs Breakdown.cs Capacity.cs LogicRules.cs
     if ($LASTEXITCODE) { throw "Compilation failed" }
 } finally { Pop-Location }

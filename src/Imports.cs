@@ -95,11 +95,11 @@ public partial class Planner {
         using(var zip=new ZipArchive(stream,ZipArchiveMode.Read)){
             int slide=0;
             foreach(string part in OrderedParts(zip,"ppt","presentation","sldId")){
-                slide++;
+                slide++;int tableIndex=0;
                 foreach(var table in XmlPart(zip,part).Descendants(a+"tbl")){
-                    int r=0; int[] columns=null;
+                    tableIndex++;int r=0; int[] columns=null;
                     foreach(var tr in table.Elements(a+"tr")){
-                        string at="slide "+slide+", row "+(++r);
+                        string at="slide "+slide+", table "+tableIndex+", row "+(++r);
                         var cells=tr.Elements(a+"tc").Select(c=>String.Concat(c.Descendants(a+"t").Select(t=>t.Value)).Trim()).ToArray();
                         if(cells.All(String.IsNullOrWhiteSpace))continue;
                         if(cells.Length!=14)throw new InvalidDataException("Expected an engine, 12 months and FY total at "+at);
@@ -124,6 +124,10 @@ public partial class Planner {
                         else if(id!="PSB/ZD30"&&!knownRows.Contains(id))throw new InvalidDataException("New engine or extra row at "+at+" — "+cells[0]+". Review the source before importing.");
                         int[] values=columns.Select((c,m)=>Units(cells[c],at+" "+months[m])).ToArray();
                         if(values.Sum()!=Units(cells[13],at+" FY"))throw new InvalidDataException("Annual total mismatch at "+at+" ("+cells[0]+").");
+                        if(trace!=null)for(int m=0;m<12;m++){
+                            string key=id+"@"+m;
+                            trace[key]=(trace.ContainsKey(key)?trace[key]+" + ":"")+cells[0]+" ("+at+") "+Num(values[m]);
+                        }
                         if(trace!=null)trace[id]=trace.ContainsKey(id)?trace[id]+" · "+at:at;
                         if(!data.ContainsKey(id))data[id]=new int[12];
                         for(int m=0;m<12;m++)data[id][m]+=values[m];
@@ -191,7 +195,11 @@ public partial class Planner {
         if(matches.Count==0&&kind=="CAPACITY")throw new InvalidDataException("No capacity table found. Check Engine aggregate and Plant headers.");
         return matches.FirstOrDefault();
     }
-    static IEnumerable<string[]> LegacyRows(string file,string kind){
+    static string SheetName(ZipArchive zip,string part){
+        int i=Array.IndexOf(OrderedParts(zip,"xl","workbook","sheet"),part);
+        return i<0?part:(string)Part(zip,"workbook").Descendants(sheetNs+"sheet").ElementAt(i).Attribute("name");
+    }
+    static IEnumerable<string[]> LegacyRows(string file,string kind,Dictionary<string[],string> locations=null){
         using(var db=Connect(false,file,false)){
             var schema=db.GetOleDbSchemaTable(OleDbSchemaGuid.Tables,null);
             var names=schema.Rows.Cast<System.Data.DataRow>().Select(r=>r["TABLE_NAME"].ToString().Trim('\''))
@@ -209,6 +217,7 @@ public partial class Planner {
                             if(records.Count==0&&!InputHeader(cells,kind))continue;
                             if(cells.All(String.IsNullOrEmpty))continue;
                             if(records.Count>200)throw new InvalidDataException("More than 200 input rows.");
+                            if(locations!=null)locations[cells]=name.TrimEnd('$')+" · record "+(records.Count+1);
                             records.Add(cells);
                         }
                         if(records.Count==0)continue;
@@ -221,9 +230,9 @@ public partial class Planner {
             return match;
         }
     }
-    static IEnumerable<string[]> WorkbookRows(string file,string kind="CAPACITY"){
+    static IEnumerable<string[]> WorkbookRows(string file,string kind="CAPACITY",Dictionary<string[],string> locations=null){
         if(Path.GetExtension(file).Equals(".xls",StringComparison.OrdinalIgnoreCase)){
-            foreach(var cells in LegacyRows(file,kind))yield return cells;
+            foreach(var cells in LegacyRows(file,kind,locations))yield return cells;
             yield break;
         }
         using(var stream=File.Open(file,FileMode.Open,FileAccess.Read,FileShare.ReadWrite))
@@ -232,6 +241,7 @@ public partial class Planner {
             var strings=zip.GetEntry("xl/sharedStrings.xml")==null?new string[0]:Part(zip,"sharedStrings").Elements(ns+"si").Select(x=>x.Value).ToArray();
             string part=InputSheet(zip,kind,strings);
             if(part==null)yield break;
+            string worksheet=SheetName(zip,part);
             foreach(var row in XmlPart(zip,part).Descendants(ns+"row")){
                 var cells=new string[256];
                 foreach(var c in row.Elements(ns+"c")){
@@ -244,14 +254,16 @@ public partial class Planner {
                     if(v==null&&c.Element(ns+"f")!=null)v="Uncached formula";
                     cells[col-1]=v;
                 }
+                if(locations!=null)locations[cells]=worksheet+" row "+(string)row.Attribute("r");
                 yield return cells;
             }
         }
     }
-    static void ReadCapacity(string file,int[][] rows){
+    static void ReadCapacity(string file,int[][] rows,Dictionary<string,string> trace=null){
         int name=-1,plant=-1,two=-1,three=-1;
         var found=new HashSet<Limit>();
-        foreach(var cells in WorkbookRows(file)){
+        var locations=new Dictionary<string[],string>();
+        foreach(var cells in WorkbookRows(file,"CAPACITY",locations)){
             if(name<0){
                 name=Array.FindIndex(cells,c=>ImportKey(c)=="ENGINEAGGREGATE");
                 if(name<0)continue;
@@ -268,6 +280,11 @@ public partial class Planner {
             int a=String.IsNullOrWhiteSpace(cells[two])?-1:Units(cells[two],label+" 2S",true);
             int b=String.IsNullOrWhiteSpace(cells[three])?-1:Units(cells[three],label+" 3S",true);
             if(line.Two<0&&a>=0&&b>=0&&a!=b)throw new InvalidDataException("Supply one BOF reference for "+label);
+            if(trace!=null){
+                string at=(locations.ContainsKey(cells)?locations[cells]:label)+" · column ";
+                if(line.Two>=0)trace[line.Two.ToString()]=at+(two+1)+" · "+cells[two];
+                trace[line.Three.ToString()]=at+(line.Two<0&&b<0?two+1:three+1)+" · "+(line.Two<0&&b<0?cells[two]:cells[three]);
+            }
             foreach(var x in rows){
                 if(line.Two>=0)x[line.Two]=a;
                 x[line.Three]=line.Two<0?Math.Max(a,b):b;

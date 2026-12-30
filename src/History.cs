@@ -15,7 +15,7 @@ public partial class Planner {
     string testArchive=null;
     string scenarioDemand,scenarioCapacity;
     void RestoreSource(){
-        scenarioDemand=scenarioCapacity=null;
+        scenarioEvidence=null;scenarioValues=null;loadedVersion=baselineVersion;scenarioDemand=scenarioCapacity=null;
         Txt("Source").Text="Demand   "+demandName+"     /     Capacity   "+Path.GetFileName(book);
         Txt("InputNote").Text=inputNote;
     }
@@ -71,6 +71,7 @@ public partial class Planner {
                 new XAttribute("user",Environment.UserName),new XAttribute("when",DateTime.Now.ToString("dd MMM yyyy  HH:mm:ss")),new XAttribute("base",revision));
             if(kind=="Scenario"||kind=="Capacity import"||kind=="Capacity update"||kind=="Demand import")
                 entry.Add(new XAttribute("stream",kind=="Scenario"?"scenario":"import"));
+            if(snapshot||kind=="Capacity import")entry.Add(new XAttribute("rules",RuleVersion),new XElement(ActiveEvidence));
             if(snapshot){
                 var data=edits.Select(ParseRow).ToArray();
                 var prefs=(int[])dispatch.Clone();
@@ -114,6 +115,10 @@ public partial class Planner {
         int line=(int)entry.Attribute("line"),month=(int)entry.Attribute("month"),engine=(int)entry.Attribute("engine"),view=(int)entry.Attribute("view");
         if(line<0||line>=resources.Length||month<0||month>=12||view<0||view>1||engine<0||engine>(engines[line].Contains(",")?engines[line].Split(',').Length:0))throw new InvalidDataException("Unknown saved scope.");
         shifts=SavedSchedule(entry);
+        scenarioEvidence=entry.Element("evidence")??new XElement("evidence");
+        loadedVersion=(string)entry.Attribute("rules");
+        scenarioValues=working?null:data;
+        if(working){baseEvidence=scenarioEvidence;scenarioEvidence=null;baselineVersion=loadedVersion;}
         if(working){
             if(source==null)source=CopyPlan(data);
             baseline=CopyPlan(data);sample=data;basePriority=prefs;baseGrowth=percent;baseShifts=(int[])shifts.Clone();
@@ -154,7 +159,7 @@ public partial class Planner {
         int selected=Ui<ComboBox>("ImpactLine").SelectedIndex;
         resourceBox.SelectedIndex=selected==14?11:selected;
         if(!Record("Scenario",title,true))return;
-        dirty=false;trialTitle="Saved · "+title;scenarioHistory=true;Navigate(4);
+        scenarioValues=edits.Select(ParseRow).ToArray();dirty=false;trialTitle="Saved · "+title;scenarioHistory=true;Navigate(4);
     }
     void ReviewRevision(XElement entry){
         var rows=Rows(entry);
@@ -172,11 +177,14 @@ public partial class Planner {
         body.Children.Add(EnableScrolling(new ScrollViewer{Content=Label(changes,15,Dark),MaxHeight=Math.Min(340,ActualHeight*.42),Margin=new Thickness(0,12,0,12)}));
         body.Children.Add(Label("Promotion replaces the full working plan and creates a new revision. Source files remain unchanged.",14,Muted));
         if(!Dialog("Compare revision",body,"Promote to working plan")||!DiscardTrial())return;
+        PromoteConfirmed(entry,rows);
+    }
+    void PromoteConfirmed(XElement entry,int[][] rows){
         LoadRevision(entry,false);
         var old=Txt("Source").Text;Txt("Source").Text=(string)entry.Attribute("source");
         string oldDemand=demandName,oldBook=book;demandName=(string)entry.Attribute("demand")??"Saved demand";book=(string)entry.Attribute("capacity")??"Saved capacity";
         if(!Record("Working plan","Promoted · "+(string)entry.Attribute("title"),true)){Txt("Source").Text=old;demandName=oldDemand;book=oldBook;return;}
-        SaveCapacity(rows,book);
+        SaveCapacity(rows,book,ActiveEvidence);baselineVersion=RuleVersion;
         inputNote="Working plan promoted from a saved scenario.";RestoreSource();
         baseline=CopyPlan(rows);sample=rows;CaptureSettings();baseGrowth=growth;baseShifts=(int[])shifts.Clone();trialTitle="Working plan";ShowMonth();Navigate(0);
     }

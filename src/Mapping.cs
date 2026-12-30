@@ -79,6 +79,12 @@ public partial class Planner {
         foreach(var row in result)ValidateLimits(row);
         return result;
     }
+    void CaptureMapping(MappedSheet sheet,bool across,Dictionary<int,string> map){
+        foreach(var pair in map)for(int m=0;m<12;m++){
+            string address=OffsetCell(pair.Value,across,m);
+            importTrace[pair.Key+"@"+m]="Mapped · "+sheet.Name+"!"+address+" · raw "+sheet.Get(address);
+        }
+    }
     int[][] MapFields(MappedSheet[] sheets,int[][] current,bool capacity,out string note){
         var win=new Window{Title="Map monthly Excel fields",Owner=this,WindowStartupLocation=WindowStartupLocation.CenterOwner,
             Width=Math.Min(920,SystemParameters.WorkArea.Width),Height=Math.Min(720,SystemParameters.WorkArea.Height),FontFamily=FontFamily,FontSize=16};
@@ -141,6 +147,7 @@ public partial class Planner {
                     map[target]=pair.Item2.Text;
                 }
                 data=MapMonthly(sheets[sheet.SelectedIndex],current,way.SelectedIndex==0,header.Text,map);
+                CaptureMapping(sheets[sheet.SelectedIndex],way.SelectedIndex==0,map);
                 resultNote=sheet.SelectedItem+" · "+String.Join(", ",map.Select(p=>FieldTitle(p.Key)+" from "+p.Value))+". All other fields retained.";
                 win.DialogResult=true;
             }catch(Exception e){error.Text=e.Message;}

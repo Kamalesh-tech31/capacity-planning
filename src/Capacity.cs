@@ -13,11 +13,12 @@ using System.Xml.Linq;
 // Capacity-only module adapted from AL005-Capacity-Only / Developer/src/Workspace.cs.
 // Use the planner's limit registry, working revision and monthly editor.
 public partial class Planner {
-    bool Practice {get{return String.Equals(Path.GetFileName(scenarioCapacity??book),"Practice-Capacity.xlsx",StringComparison.OrdinalIgnoreCase);}}
+    bool Practice {get{return String.Equals(Path.GetFileName(scenarioCapacity??book),"Practice-Capacity.xlsx",StringComparison.OrdinalIgnoreCase)
+        ||ActiveEvidence.Elements("input").Any(e=>String.Equals((string)e.Attribute("file"),"Practice-Capacity.xlsx",StringComparison.OrdinalIgnoreCase)&&!demandFields.Contains((int)e.Attribute("field")));}}
     int[][] savedCapacity;
     string CapacityPath {get{return Path.Combine(ArchiveFolder,"Settings","Capacity.xml");}}
     static int[] capacityFields {get{return Enumerable.Range(0,fields.Length).Except(demandFields).ToArray();}}
-    void SaveCapacity(int[][] rows,string file){
+    void SaveCapacity(int[][] rows,string file,XElement evidence){
         var path=CapacityPath;
         Directory.CreateDirectory(Path.GetDirectoryName(path));
         var data=CopyPlan(rows,true);
@@ -26,10 +27,11 @@ public partial class Planner {
             ValidateLimits(row);
             doc.Add(new XElement("month",String.Join(",",capacityFields.Select(i=>row[i]))));
         }
+        doc.Add(new XElement("evidence",evidence.Elements("input").Where(e=>!demandFields.Contains((int)e.Attribute("field")))));
         string temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
         doc.Save(temp);
         if(File.Exists(path))File.Replace(temp,path,null);else File.Move(temp,path);
-        savedCapacity=data;book=Path.GetFileName(file);
+        baseEvidence=evidence;savedCapacity=data;book=Path.GetFileName(file);
     }
     void ReadSavedCapacity(){
         if(!File.Exists(CapacityPath))return;
@@ -43,6 +45,7 @@ public partial class Planner {
             for(int i=0;i<indices.Length;i++)data[m][indices[i]]=values[m][i];
             ValidateLimits(data[m]);
         }
+        baseEvidence=doc.Element("evidence")??new XElement("evidence");
         book=(string)doc.Attribute("name")??"Local capacity";
         savedCapacity=data;
     }
@@ -68,6 +71,7 @@ public partial class Planner {
     sealed class DraftItem {
         public string Name,Plant,Shift,Two,Three,OriginalTwo,OriginalThree;
         public bool Removed,Linked;
+        public string RefTwo,RefThree,RawThree;
         public Limit Spec;
         public string ThreeValue {
             get {
@@ -113,7 +117,7 @@ public partial class Planner {
             decimal n;
             if(shift=="2S"&&!linked&&decimal.TryParse(b,NumberStyles.Float,CultureInfo.InvariantCulture,out n)&&n>=0&&n<=9999999)
                 b=decimal.Floor(n).ToString(CultureInfo.InvariantCulture);
-            Rows.Add(new DraftItem{Spec=spec,Name=name,Plant=plant,Shift=shift,Two=a,OriginalTwo=a,Three=b,OriginalThree=b,Linked=linked});
+            Rows.Add(new DraftItem{RawThree=three,Spec=spec,Name=name,Plant=plant,Shift=shift,Two=a,OriginalTwo=a,Three=b,OriginalThree=b,Linked=linked});
         }
         public string Error(bool first){
             var bad=Rows.FirstOrDefault(r=>r.Problem(Rows)!=null);
@@ -156,7 +160,8 @@ public partial class Planner {
         var draft=new CapacityDraft{FileName=Path.GetFileName(file)};
         if(new FileInfo(file).Length>25*1024*1024)throw new InvalidDataException("Choose an Excel file under 25 MB.");
         if(Path.GetExtension(file).Equals(".xls",StringComparison.OrdinalIgnoreCase)){
-            var rows=LegacyRows(file,"CAPACITY").ToArray();
+            var locations=new Dictionary<string[],string>();
+            var rows=LegacyRows(file,"CAPACITY",locations).ToArray();
             var header=rows[0].Select(h=>ImportKey(h).Replace("CAPCITY","CAPACITY")).ToArray();
             string[] keys={"ENGINEAGGREGATE","PLANT","WORKINGSHIFTS","CAPACITYMONTH2S","CAPACITYMONTH3S"};
             var indices=keys.Select(k=>Array.IndexOf(header,k)).ToArray();
@@ -166,6 +171,8 @@ public partial class Planner {
                 var v=indices.Select(i=>row[i]).ToArray();
                 if(v.All(String.IsNullOrWhiteSpace))continue;
                 draft.Add(v[0],v[1],ImportKey(v[2]),v[3],v[4],false);
+                draft.Rows.Last().RefTwo=locations[row]+" · column "+(indices[3]+1);
+                draft.Rows.Last().RefThree=locations[row]+" · column "+(indices[4]+1);
             }
             if(draft.Rows.Count==0)throw new InvalidDataException("No capacity records found.");
             return draft;
@@ -176,6 +183,7 @@ public partial class Planner {
             string[] strings=zip.GetEntry("xl/sharedStrings.xml")==null?new string[0]:
                 Part(zip,"sharedStrings").Elements(sheetNs+"si").Select(s=>s.Value).ToArray();
             string part=InputSheet(zip,"CAPACITY",strings);
+            string worksheet=SheetName(zip,part);
             var cols=new Dictionary<string,string>();
             string[] required={"ENGINEAGGREGATE","PLANT","WORKINGSHIFTS","CAPACITYMONTH2S","CAPACITYMONTH3S"};
             foreach(var row in XmlPart(zip,part).Descendants(sheetNs+"row")){
@@ -208,6 +216,9 @@ public partial class Planner {
                 if(String.IsNullOrEmpty(nameValue+plant+shift+two+three)&&!linked)continue;
                 if(draft.Rows.Count>=200)throw new InvalidDataException("The engine template supports up to 200 draft rows.");
                 draft.Add(nameValue,plant,shift,two,three,linked);
+                var item=draft.Rows.Last();
+                item.RefTwo=worksheet+"!"+cols[required[3]]+(string)row.Attribute("r");
+                item.RefThree=worksheet+"!"+cols[required[4]]+(string)row.Attribute("r");
             }
             if(draft.Rows.Count==0)throw new InvalidDataException("No capacity records found. Check the header row.");
         }
@@ -324,7 +335,7 @@ public partial class Planner {
     }
     void ApplyCapacityDraft(CapacityDraft draft,int[][] current,string path){
         var rows=draft.Merge(current);
-        SaveCapacity(rows,path);scenarioHistory=false;
+        SaveCapacity(rows,path,DraftEvidence(draft,rows));scenarioHistory=false;
         if(source==null){Notice("");Record("Capacity import",draft.FileName,false);Navigate(0);Btn("StartDemand").Focus();return;}
         var prefs=basePriority;
         var schedule=baseShifts;

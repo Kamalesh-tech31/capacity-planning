@@ -93,10 +93,9 @@ public partial class Planner {
     }
     ResourceValue ResourceAt(int key,int[] raw,MonthPlan plan){
         if(key==14&&raw[29]<0)return new ResourceValue{Key=key,Name=lineNames[key],Need=Adjusted(raw)[5],Unknown=true};
-        var point=key==14?new PointValue{Need=Adjusted(raw)[5],Cap=raw[29]}:At(raw,plan,key);
+        var point=At(raw,plan,key);
         decimal support=key==3?point.Sent:-point.Sent;
-        decimal gap=point.Cap+support-point.Need;
-        return new ResourceValue{Key=key,Name=lineNames[key],Need=point.Need,Cap=point.Cap,Support=support,Short=Math.Max(0,-gap),Spare=Math.Max(0,gap)};
+        return new ResourceValue{Key=key,Name=lineNames[key],Need=point.Need,Cap=point.Cap,Support=support,Short=point.Short,Spare=point.Spare};
     }
     void DrawBreakdown(){
         if(tab!=2||source==null||invalid>=0||changingReport||edits[11]==null)return;
@@ -322,6 +321,10 @@ public partial class Planner {
         int n=0;
         foreach(var v in values.Where(a=>focusKey<0||focusKey==a.Key)){
             table.Children.Add(DetailLine(new[]{v.Name,RouteText(v.Key,x,plan),Num(v.Need),v.Capacity,v.Unknown?"—":Num(v.Need-v.Short),v.Signed},widths,false,n++%2==0));
+            var action=CalculationButton(v.Key,RuleFor(v.Key),v.Name);
+            rowButtons[v.Key]=action;
+            action.HorizontalAlignment=HorizontalAlignment.Left;
+            table.Children.Add(action);
         }
         if(breakTab==1)table.Children.Add(Tile(Label("South → North   "+Num(plan.Transfer)+" supplied   /   South demand "+Num(plan.South.Sum())+"   /   H1 "+Num(plan.H1)+" + Ennore "+Num(plan.Ennore)+"   /   North short "+Num(plan.NorthShort),14,"White",true),Navy));
         expander.Content=EnableScrolling(new ScrollViewer{HorizontalScrollBarVisibility=ScrollBarVisibility.Auto,VerticalScrollBarVisibility=ScrollBarVisibility.Disabled,Content=table});
