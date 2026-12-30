@@ -24,7 +24,7 @@ public partial class Planner : Window {
     readonly TextBox[] inputs = new TextBox[fields.Length];
     readonly StackPanel results = new StackPanel();
     ComboBox period;
-    CheckBox third;
+
     bool loading;
     int[][] sample;
     static string SamplePath { get {return Path.Combine(Path.GetDirectoryName(typeof(Planner).Assembly.Location),"Sample-Demand.xls");} }
@@ -47,24 +47,28 @@ public partial class Planner : Window {
             }
         }
     }
-    static int[][] ReadDemand(string file,int[][] source){
+    static int[][] ReadDemand(string file,int[][] source){return ParseDemand(file,source,null);}
+    static int[][] ParseDemand(string file,int[][] source,System.Collections.Generic.Dictionary<string,string> trace){
         var data=CopyPlan(source,true);
         var names=new[]{"Period","AutoH4","AutoH6_2V","AutoH6_4V","A4","A6","PSB_H2","PSB_H4","PSB_H6","P15","ZD30","PSB_A6","PSB_P15","MHCV_ZD30","SPD_Eng","SPD_Blocks","PSB_ZD30"};
-        using(var db=Connect(false,file))
-        using(var cmd=db.CreateCommand()){
-            cmd.CommandText="SELECT * FROM [Demand$] ORDER BY [Period]";
-            using(var reader=cmd.ExecuteReader()){
-                var columns=Enumerable.Range(0,reader.FieldCount).Select(reader.GetName).ToArray();
-                string extra=columns.Except(names,StringComparer.OrdinalIgnoreCase).FirstOrDefault();
-                if(extra!=null)throw new InvalidDataException("Unexpected demand column "+extra);
-                for(int m=0;m<12;m++){
-                    if(!reader.Read()||reader["Period"].ToString()!=MonthKey(m))throw new InvalidDataException("Expected "+MonthKey(m));
-                    for(int j=1;j<names.Length;j++){
-                        if(j>10&&!columns.Contains(names[j],StringComparer.OrdinalIgnoreCase))continue;
-                        data[m][demandFields[j-1]]=Units(Convert.ToString(reader[names[j]],CultureInfo.InvariantCulture),names[j]+" "+MonthKey(m));
-                    }
-                }
-                if(reader.Read())throw new InvalidDataException("Expected 12 demand rows.");
+        var records=WorkbookRows(file,"DEMAND").Where(r=>r.Any(c=>!String.IsNullOrWhiteSpace(c)))
+            .SkipWhile(r=>!InputHeader(r,"DEMAND")).Take(14).ToArray();
+        if(records.Length==0&&Path.GetExtension(file).Equals(".xlsx",StringComparison.OrdinalIgnoreCase))return ReadBookInputs(file,source);
+        if(records.Length!=13)throw new InvalidDataException("Expected a Period header and 12 monthly demand rows.");
+        var keys=names.Select(ImportKey).ToArray();
+        var headers=records[0].Select(ImportKey).ToArray();
+        if(headers.Any(h=>h!=""&&!keys.Contains(h)))throw new InvalidDataException("Unexpected column in demand table.");
+        if(headers.Where(h=>h!="").GroupBy(h=>h).Any(g=>g.Count()>1))throw new InvalidDataException("Duplicate demand column.");
+        var columns=keys.Select(k=>Array.IndexOf(headers,k)).ToArray();
+        for(int j=0;j<=10;j++)if(columns[j]<0)throw new InvalidDataException("Missing demand column "+names[j]);
+        var values=records.Skip(1).OrderBy(r=>r[columns[0]],StringComparer.Ordinal).ToArray();
+        for(int m=0;m<12;m++){
+            var row=values[m];
+            if((row[columns[0]]??"").Trim()!=MonthKey(m))throw new InvalidDataException("Expected "+MonthKey(m));
+            for(int j=1;j<names.Length;j++){
+                if(trace!=null)trace[demandFields[j-1].ToString()]=columns[j]<0?"Optional column absent · zero":names[j]+"  /  column "+(columns[j]+1);
+                if(columns[j]<0)continue;
+                data[m][demandFields[j-1]]=Units(row[columns[j]],names[j]+" "+MonthKey(m));
             }
         }
         return data;
@@ -74,7 +78,8 @@ public partial class Planner : Window {
     static XElement Part(ZipArchive zip,string name) {
         return XmlPart(zip,"xl/"+name+".xml");
     }
-    static int[][] ReadBook(string file) {
+    static int[][] ReadBook(string file) {return ReadBookInputs(file,null);}
+    static int[][] ReadBookInputs(string file,int[][] capacity) {
         var source=new int[12][];
         using(var stream=File.Open(file,FileMode.Open,FileAccess.Read,FileShare.ReadWrite))
         using(var zip=new ZipArchive(stream,ZipArchiveMode.Read)) {
@@ -124,10 +129,11 @@ public partial class Planner : Window {
                 x[29]=-1;
             }
         }
-        ReadCapacity(file,source);
+        if(capacity==null)ReadCapacity(file,source);
+        else for(int m=0;m<12;m++)foreach(int i in capacityFields)source[m][i]=capacity[m][i];
         return source;
     }
-    void Reset(int m) { edits[m]=(sample??source)[m].Select(v=>v<0?"":v.ToString()).ToArray(); }
+    void Reset(int m) { edits[m]=baseline[m].Select(v=>v<0?"":v.ToString()).ToArray(); }
     static int[] Split(int[] x) {
         // Keep the total balanced, giving North the first odd unit in priority order.
         int[] north=new int[3]; int prior=0;
@@ -145,7 +151,7 @@ public partial class Planner : Window {
             VerticalAlignment=VerticalAlignment.Center,TextWrapping=TextWrapping.Wrap};
     }
     static void Section(StackPanel p,string s) {
-        var t=Label(s,15,Green,true); t.Margin=new Thickness(0,14,0,7);p.Children.Add(t);
+        var t=Label(s,15,Ocean,true); t.Margin=new Thickness(0,14,0,7);p.Children.Add(t);
     }
     void Row(string name,string demand,string limit,string gap,bool alert=false,bool heading=false) {
         var g=new Grid();
@@ -167,15 +173,20 @@ public partial class Planner : Window {
         int[] x;
         try{x=ParseRow(edits[period.SelectedIndex]);}
         catch(Exception ex){Section(results,"CHECK INPUT");results.Children.Add(Label(ex.Message,15,Warn));return;}
-        var plan=new MonthPlan(x,third.IsChecked==true,orders);
-        Section(results,months[period.SelectedIndex]+"    /    "+(third.IsChecked==true?"Monthly recommendations":"Baseline"));
-        results.Children.Add(Label(plan.ShiftText,16,Dark,true));
-        Section(results,"ASSEMBLY DEMAND   /   PHYSICAL ENGINES");
+        var raw=x;
+        var plan=Plan(raw);x=Adjusted(raw);
+        if(tab!=2&&invalid<0){
+            Section(results,"Selected scope");
+            var scoped=At(raw,plan,resourceBox.SelectedIndex);
+            results.Children.Add(Label(DetailsText(scoped,months[period.SelectedIndex]),16,Dark,true));
+        }
+        Section(results,months[period.SelectedIndex]+"    /    Assembly demand · all engines");
         Row("LCV","Auto","PSB","Total",false,true);
         Row(Num(Lcv(x)),Num(AutoTotal(x)),Num(Psb(x)),Num(Lcv(x)+AutoTotal(x)+Psb(x)));
         Section(results,"MACHINING   /   SHARED DEMAND");
         Row("Resource","Demand","Capacity","Gap",false,true);
         for(int i=0;i<3;i++)Gap(fields[13+i],plan.Lines[i].demand,plan.Lines[i].capacity);
+        if((tab==2?breakTab==1:IsH)&&plan.Transfer>0){
         Section(results,"H ASSEMBLY + TEST     /     50% NORTH, 50% SOUTH");
         results.Children.Add(Label(plan.NorthText,15,plan.NorthShort>0?Warn:Green,true));
         results.Children.Add(Label(plan.SouthText,15,Muted));
@@ -192,6 +203,7 @@ public partial class Planner : Window {
             int gap=plan.South[i]-plan.SouthBuilt[i];
             Row(fields[i],Num(plan.South[i]),Num(plan.SouthBuilt[i]),Num(gap),gap>0);
         }
+        }
         Section(results,"A ASSEMBLY     /     WHOLE A6-EQUIVALENT SLOTS");
         Row("Share / factor","Load","Capacity","Gap",false,true);
         Gap("North 60% / 1.24",plan.Lines[5].demand,plan.Lines[5].capacity);
@@ -206,7 +218,7 @@ public partial class Planner : Window {
         Section(results,"PSB ASSEMBLY    /    H1");
         Row("Resource","Demand","Capacity","Gap",false,true);
         Gap("H1 PSB",Psb(x),plan.Lines[13].capacity);
-        if(orders.Psb==null)results.Children.Add(Label("Choose PSB priority in Edit inputs for engine-level allocation.",15,Warn));
+        if(orders.Psb==null)results.Children.Add(Label("Choose PSB priority in What-if Analysis for engine-level allocation.",15,Warn));
         else{
             Row("PSB priority","Required","Covered","Short",false,true);
             foreach(int i in orders.Psb){
@@ -227,14 +239,14 @@ public partial class Planner : Window {
         int total=0,cap=0,shortage=0;
         for(int m=0;m<12;m++){
             if(invalid>=0)return;
-            var line=new MonthPlan(ParseRow(edits[m]),third.IsChecked==true,orders).Lines[0];
+            var line=Plan(ParseRow(edits[m])).Lines[0];
             int d=(int)line.demand,c=(int)line.capacity;
             total+=d;cap+=c;shortage+=Math.Max(0,d-c);
         }
         Row("SPU","Demand","Capacity","Net gap",false,true);Gap("Full year",total,cap);
         results.Children.Add(Label("Sum of monthly shortages: "+shortage.ToString("N0")+" engines",14,"#183447",true));
         Section(results,"PLANNING ASSUMPTIONS");
-        results.Children.Add(Label("Assembly assumes available parts. H priorities apply separately to each region, with spare South capacity covering North after PNR. Only local demand can trigger a third shift. Capacity rounds down and A-equivalent slots round up. Verify machining and purchased supply before scheduling.",13,"#536879"));
+        results.Children.Add(Label("Assembly assumes available parts. Shift selection uses available line limits. Capacity rounds down and A-equivalent slots round up. Verify machining and purchased supply before scheduling.",13,"#536879"));
     }
     void ShowMonth(){
         loading=true;
@@ -248,7 +260,7 @@ public partial class Planner : Window {
 #if !DEMO
     public static string CheckFY27(string deck,string workbook){
         var original=ReadBook(workbook);
-        var rows=ReadSlides(deck,original);
+        var rows=ReadSlides(deck,original,null);
         int[] monthly={19259,19727,20464,20912,21058,23927,23975,24432,26772,27336,27979,30565};
         if(rows.Sum(x=>Lcv(x))!=89465||rows.Sum(x=>AutoTotal(x))!=160020||rows.Sum(x=>Psb(x))!=36921||
            rows.Sum(x=>x[27])!=4350||rows.Sum(x=>x[28])!=9600||rows.Sum(x=>x[24])!=457||
@@ -284,7 +296,8 @@ public partial class Planner : Window {
         return "FY27 passed. All 12 months, 864 priority combinations, actual shift limits, supply checks and source reconciliation.";
     }
     public static string Check(){
-        var p=new Planner();
+        var p=new Planner(Path.Combine(Path.GetTempPath(),"PlannerCheck-"+Guid.NewGuid().ToString("N")));
+        p.source=ReadBook(DefaultBook);p.savedCapacity=CopyPlan(p.source,true);p.Activate(null,Path.GetFileName(DefaultBook));
         CheckPlanning();
         var april=new MonthPlan(p.source[0],true);
         var july=new MonthPlan(p.source[3],true);
@@ -311,12 +324,12 @@ public partial class Planner : Window {
         if(p.Ui<StackPanel>("Lines").Children.OfType<Button>().Any(b=>System.Windows.Automation.AutomationProperties.GetName(b).Contains("spare")))throw new Exception("Filter failed");
         p.period.SelectedIndex=11;
         p.Ui<StackPanel>("Lines").Children.OfType<Button>().Last().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        if(p.Ui<ComboBox>("Line").SelectedIndex==0)throw new Exception("Line selection failed");
+        if(p.resourceBox.SelectedIndex==0)throw new Exception("Line selection failed");
         p.Navigate(1);p.inputs[4].Text="-1";p.Navigate(0);
         if(p.Ui<StackPanel>("Summary").Visibility!=Visibility.Collapsed)throw new Exception("Stale summary");
         p.Navigate(1);p.Reset(11);p.ShowMonth();p.Navigate(0);
         if(p.sample[0][2]!=0 || p.sample[7][4]!=1600 || p.sample[11][4]!=2150 || p.sample[11][13]!=1600)throw new Exception("Fake data mismatch");
-        p.Reset(11);p.ShowMonth();p.third.IsChecked=true;p.RefreshView();
+        p.Reset(11);p.ShowMonth();p.SetScenario(3,0);p.RefreshView();
         if(p.inputs[4].Text!="2150" || !p.results.Children.OfType<Grid>().Any(g=>g.Children.OfType<TextBlock>().Any(t=>t.Text=="-550")))throw new Exception("Sample preview failed");
         if(!p.results.Children.OfType<Grid>().Any(g=>g.Children.OfType<TextBlock>().Any(t=>t.Text=="2,028")))throw new Exception("Shift multiplier failed");
         return "Passed monthly shifts, PNR-first transfers, conservation, coverage buttons, XLS, all months, H priority, external totals, A equivalents, edits and validation.";
@@ -350,5 +363,3 @@ public partial class Planner : Window {
     }
 #endif
 }
-
-

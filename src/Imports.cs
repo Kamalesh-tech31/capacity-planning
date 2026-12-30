@@ -60,7 +60,32 @@ public partial class Planner {
         add("A6","A6E3-360HP E3|A6E3-450HP E3|A6E4ED169-320HP(EGR)-CP4.1|A6E6F32-320HP-Denso|A6E6SF32-320HP-Denso(SCR)|A6E6SF36-360HP-Denso(SCR)");
         return map;
     }
-    static int[][] ReadSlides(string file,int[][] original){
+    // Only legacy binary slides need a conversion. The existing PPTX reader stays authoritative.
+    static int[][] ReadPowerPoint(string file,int[][] current){return ParsePowerPoint(file,current,null);}
+    static int[][] ParsePowerPoint(string file,int[][] current,Dictionary<string,string> trace){
+        if(!Path.GetExtension(file).Equals(".ppt",StringComparison.OrdinalIgnoreCase))return ReadSlides(file,current,trace);
+        string converter=new[]{"ProgramW6432","ProgramFiles","ProgramFiles(x86)"}
+            .Select(key=>Path.Combine(Environment.GetEnvironmentVariable(key)??"",@"LibreOffice\program\soffice.com"))
+            .FirstOrDefault(f=>Path.IsPathRooted(f)&&File.Exists(f));
+        if(converter==null)throw new InvalidDataException("Legacy .ppt needs LibreOffice. Save the deck as .pptx and import it directly.");
+        string folder=Path.Combine(Path.GetTempPath(),"EnginePlanner-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try{
+            string profile=new Uri(Path.Combine(folder,"profile")).AbsoluteUri;
+            string args="-env:UserInstallation="+profile+" --headless --norestore --convert-to pptx --outdir \""+folder+"\" \""+file+"\"";
+            var info=new System.Diagnostics.ProcessStartInfo(converter,args){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
+            using(var process=System.Diagnostics.Process.Start(info)){
+                process.BeginOutputReadLine();process.BeginErrorReadLine();
+                if(!process.WaitForExit(90000))throw new InvalidDataException("PPT conversion timed out. Import a .pptx copy.");
+                var output=Path.Combine(folder,Path.GetFileNameWithoutExtension(file)+".pptx");
+                if(process.ExitCode!=0||!File.Exists(output))throw new InvalidDataException("Cannot convert this presentation. Import a .pptx copy.");
+                return ReadSlides(output,current,trace);
+            }
+        }finally{
+            try{Directory.Delete(folder,true);}catch(IOException){}catch(UnauthorizedAccessException){}
+        }
+    }
+    static int[][] ReadSlides(string file,int[][] original,Dictionary<string,string> trace){
         var output=CopyPlan(original,true);
         XNamespace a="http://schemas.openxmlformats.org/drawingml/2006/main";
         var data=new Dictionary<string,int[]>();
@@ -99,6 +124,7 @@ public partial class Planner {
                         else if(id!="PSB/ZD30"&&!knownRows.Contains(id))throw new InvalidDataException("New engine or extra row at "+at+" — "+cells[0]+". Review the source before importing.");
                         int[] values=columns.Select((c,m)=>Units(cells[c],at+" "+months[m])).ToArray();
                         if(values.Sum()!=Units(cells[13],at+" FY"))throw new InvalidDataException("Annual total mismatch at "+at+" ("+cells[0]+").");
+                        if(trace!=null)trace[id]=trace.ContainsKey(id)?trace[id]+" · "+at:at;
                         if(!data.ContainsKey(id))data[id]=new int[12];
                         for(int m=0;m<12;m++)data[id][m]+=values[m];
                     }
@@ -147,23 +173,66 @@ public partial class Planner {
         new Limit("A4 machining BOF",-1,23),new Limit("P15 machining L1+L2 H1",42,18),
         new Limit("P15 assembly L1+L2 H1",19,37),new Limit("ZD30 machining H1",43,20),
         new Limit("ZD30 assembly H1",21,38),new Limit("H2 machining BOF",-1,29)};
-    static IEnumerable<string[]> WorkbookRows(string file){
-        if(Path.GetExtension(file).Equals(".xls",StringComparison.OrdinalIgnoreCase)){
-            using(var db=Connect(false,file,false))
-            using(var cmd=db.CreateCommand()){
-                cmd.CommandText="SELECT * FROM [Capacity$]";
-                using(var r=cmd.ExecuteReader())while(r.Read())
-                    yield return Enumerable.Range(0,r.FieldCount).Select(i=>Convert.ToString(r[i],CultureInfo.InvariantCulture)).ToArray();
+    static bool InputHeader(IEnumerable<string> cells,string kind){
+        var keys=cells.Select(ImportKey).ToArray();
+        return kind=="CAPACITY"?keys.Contains("ENGINEAGGREGATE")&&keys.Contains("PLANT"):
+            keys.Contains("PERIOD")&&keys.Contains("AUTOH4");
+    }
+    // Prefer the named tab, then accept a unique matching table on a renamed tab.
+    static string InputSheet(ZipArchive zip,string kind,string[] strings){
+        var named=OrderedParts(zip,"xl","workbook","sheet",kind);
+        if(named.Length==1)return named[0];
+        var matches=new List<string>();
+        foreach(string part in OrderedParts(zip,"xl","workbook","sheet")){
+            var rows=XmlPart(zip,part).Descendants(sheetNs+"row").Take(50);
+            if(rows.Any(r=>InputHeader(r.Elements(sheetNs+"c").Select(c=>GetCell(c,strings)),kind)))matches.Add(part);
+        }
+        if(matches.Count>1)throw new InvalidDataException("Multiple tables match. Name the intended worksheet "+kind+".");
+        if(matches.Count==0&&kind=="CAPACITY")throw new InvalidDataException("No capacity table found. Check Engine aggregate and Plant headers.");
+        return matches.FirstOrDefault();
+    }
+    static IEnumerable<string[]> LegacyRows(string file,string kind){
+        using(var db=Connect(false,file,false)){
+            var schema=db.GetOleDbSchemaTable(OleDbSchemaGuid.Tables,null);
+            var names=schema.Rows.Cast<System.Data.DataRow>().Select(r=>r["TABLE_NAME"].ToString().Trim('\''))
+                .Where(n=>n.EndsWith("$")&&!n.Contains("]")&&!n.Contains("[")).ToArray();
+            var named=names.Where(n=>ImportKey(n)==kind).ToArray();
+            if(named.Length==1)names=named;
+            List<string[]> match=null;
+            foreach(string name in names){
+                using(var cmd=db.CreateCommand()){
+                    cmd.CommandText="SELECT * FROM ["+name+"]";
+                    using(var reader=cmd.ExecuteReader()){
+                        var records=new List<string[]>();
+                        while(reader.Read()){
+                            var cells=Enumerable.Range(0,reader.FieldCount).Select(i=>Convert.ToString(reader[i],CultureInfo.InvariantCulture).Trim()).ToArray();
+                            if(records.Count==0&&!InputHeader(cells,kind))continue;
+                            if(cells.All(String.IsNullOrEmpty))continue;
+                            if(records.Count>200)throw new InvalidDataException("More than 200 input rows.");
+                            records.Add(cells);
+                        }
+                        if(records.Count==0)continue;
+                        if(match!=null)throw new InvalidDataException("Multiple tables match. Name the intended worksheet "+kind+".");
+                        match=records;
+                    }
+                }
             }
+            if(match==null)throw new InvalidDataException("No matching "+kind+" table found. Check worksheet headers.");
+            return match;
+        }
+    }
+    static IEnumerable<string[]> WorkbookRows(string file,string kind="CAPACITY"){
+        if(Path.GetExtension(file).Equals(".xls",StringComparison.OrdinalIgnoreCase)){
+            foreach(var cells in LegacyRows(file,kind))yield return cells;
             yield break;
         }
         using(var stream=File.Open(file,FileMode.Open,FileAccess.Read,FileShare.ReadWrite))
         using(var zip=new ZipArchive(stream,ZipArchiveMode.Read)){
             XNamespace ns="http://schemas.openxmlformats.org/spreadsheetml/2006/main";
             var strings=zip.GetEntry("xl/sharedStrings.xml")==null?new string[0]:Part(zip,"sharedStrings").Elements(ns+"si").Select(x=>x.Value).ToArray();
-            var parts=OrderedParts(zip,"xl","workbook","sheet","CAPACITY");
-            if(parts.Length!=1)throw new InvalidDataException("Expected one Capacity worksheet.");
-            foreach(var row in XmlPart(zip,parts[0]).Descendants(ns+"row")){
+            string part=InputSheet(zip,kind,strings);
+            if(part==null)yield break;
+            foreach(var row in XmlPart(zip,part).Descendants(ns+"row")){
                 var cells=new string[256];
                 foreach(var c in row.Elements(ns+"c")){
                     string address=(string)c.Attribute("r"),type=(string)c.Attribute("t"),v=(string)c.Element(ns+"v");

@@ -1,0 +1,134 @@
+using System;
+using System.Globalization;
+using System.Linq;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+
+public partial class Planner {
+    ComboBox resourceBox,processBox,lineBox,shiftBox,growthBox;
+    TextBox custom;
+    FrameworkElement customGroup;
+    decimal growth;
+    bool syncing;
+    int ShiftCount {get{return shiftBox.SelectedIndex+2;}}
+    string ScenarioTitle {get{return ShiftCount+" shifts  ·  +"+growth.ToString("0.####")+"%";}}
+    static readonly string[] engines={"A6","H6 2V","H6 4V","H4,H6 2V,H6 4V","H4,H6 2V,H6 4V","A4,A6","A4,A6","P15","P15","ZD30","ZD30","H4","A4","H2,H4,H6 2V"};
+    // The FY27 integer model supports at most double the validated input range.
+    static decimal GrowthLimit(){
+        decimal n;
+        return decimal.TryParse(Environment.GetEnvironmentVariable("ENGINE_PLANNER_MAX_GROWTH"),out n)&&n>=20&&n<=100?n:100;
+    }
+    static StackPanel Field(Panel parent,string caption,FrameworkElement control,int width){
+        var stack=new StackPanel{Width=width,Margin=new Thickness(0,0,10,8)};
+        var title=Label(caption,13,Muted,true);title.Margin=new Thickness(0,0,0,5);
+        AutomationProperties.SetName(control,caption);
+        stack.Children.Add(title);stack.Children.Add(control);parent.Children.Add(stack);
+        return stack;
+    }
+    static ComboBox Choice(Panel panel,string title,int width,string[] choices,int index){
+        var box=new ComboBox{ItemsSource=choices,SelectedIndex=index};
+        Field(panel,title,box,width);
+        return box;
+    }
+    static readonly int[][] processes={new[]{3,4,5,6,8,10,13},new[]{0,1,2,7,9},new[]{11,12}};
+    void SyncLine(int key){
+        syncing=true;
+        int group=Array.FindIndex(processes,set=>set.Contains(key));
+        processBox.SelectedIndex=group;
+        lineBox.ItemsSource=processes[group].Select(i=>resources[i]).ToArray();
+        lineBox.SelectedIndex=Array.IndexOf(processes[group],key);
+        syncing=false;
+    }
+    void BuildScenario(){
+        var bar=Ui<WrapPanel>("Filters");
+        period=Choice(bar,"Month",184,months,11);
+        processBox=Choice(bar,"Process",168,new[]{"Assembly","Machining","Outside supply"},0);
+        lineBox=Choice(bar,"Production line",240,new string[0],-1);
+        resourceBox=new ComboBox{ItemsSource=resources,SelectedIndex=3};
+        SyncLine(3);
+        var reset=new Button{Content="Reset filters",MinWidth=112,Foreground=Ink(Ocean),Background=Ink("#E2EDFA"),VerticalAlignment=VerticalAlignment.Bottom,Margin=new Thickness(0,0,0,8),FontSize=14};
+        reset.Click+=delegate{resourceBox.SelectedIndex=3;period.SelectedIndex=11;SetScenario(baseShift,baseGrowth);Ui<CheckBox>("Filter").IsChecked=false;RefreshView();};
+        Ui<WrapPanel>("PlanningRow").Children.Add(reset);
+        var tune=Ui<WrapPanel>("Tuning");
+        shiftBox=Choice(tune,"Shift",108,new[]{"2 Shift","3 Shift"},1);
+        growthBox=Choice(tune,"Demand increase (%)",155,new[]{"0%","10%","20%","Custom"},0);
+        custom=new TextBox{Height=44,VerticalContentAlignment=VerticalAlignment.Center,Padding=new Thickness(8,0,8,0)};
+        var group=new WrapPanel();
+        Field(group,"Growth (%)",custom,95);
+        var apply=new Button{Content="Apply",VerticalAlignment=VerticalAlignment.Bottom,Margin=new Thickness(0,0,0,8),Foreground=Ink("White"),Background=Ink(Ocean)};
+        group.Children.Add(apply);customGroup=group;group.Visibility=Visibility.Collapsed;tune.Children.Add(group);
+        apply.Click+=delegate{ApplyGrowth();};
+        custom.KeyDown+=delegate(object o,System.Windows.Input.KeyEventArgs e){if(e.Key==System.Windows.Input.Key.Enter)ApplyGrowth();};
+        resourceBox.SelectionChanged+=delegate{
+            if(resourceBox.SelectedIndex<0)return;
+            SyncLine(resourceBox.SelectedIndex);RefreshView();
+        };
+        processBox.SelectionChanged+=delegate{if(!syncing&&processBox.SelectedIndex>=0)resourceBox.SelectedIndex=processes[processBox.SelectedIndex][0];};
+        lineBox.SelectionChanged+=delegate{if(!syncing&&lineBox.SelectedIndex>=0)resourceBox.SelectedIndex=processes[processBox.SelectedIndex][lineBox.SelectedIndex];};
+        shiftBox.SelectionChanged+=delegate{if(!loading){dirty=true;RefreshView();}};
+        growthBox.SelectionChanged+=delegate{
+            bool show=growthBox.SelectedIndex==3;
+            customGroup.Visibility=show?Visibility.Visible:Visibility.Collapsed;SizeChart();
+            if(loading)return;
+            if(show){custom.Text=growth.ToString();custom.Focus();custom.SelectAll();return;}
+            growth=growthBox.SelectedIndex*10;dirty=true;RefreshView();
+        };
+    }
+    void SizeChart(){
+        double width=Ui<StackPanel>("Page").ActualWidth;
+        var card=Ui<Border>("RingCard");
+        double available=width-(Double.IsNaN(card.Width)?0:card.Width+14)-46;
+        Ui<StackPanel>("ChartHead").Width=Math.Max(160,available);
+        Ui<WrapPanel>("Tuning").MaxWidth=Math.Max(180,width);
+    }
+    void ApplyGrowth(){
+        decimal n;
+        if(!decimal.TryParse(custom.Text,NumberStyles.AllowDecimalPoint,CultureInfo.CurrentCulture,out n)||n<0||n>GrowthLimit()||decimal.Round(n,4)!=n){
+            Notice("Enter 0 to "+GrowthLimit()+"% with up to four decimal places. The current scenario is unchanged.");custom.Focus();return;
+        }
+        growth=n;dirty=true;RefreshView();
+    }
+    int[] Adjusted(int[] original){return Scaled(original,growth);}
+    static int[] Scaled(int[] original,decimal percentage){
+        var row=(int[])original.Clone();
+        foreach(int i in demandFields)if(i!=27&&i!=28)
+            row[i]=(int)decimal.Round(original[i]*(1+percentage/100),0,MidpointRounding.AwayFromZero);
+        return row;
+    }
+    MonthPlan Plan(int[] raw){return new MonthPlan(Adjusted(raw),true,orders,ShiftCount);}
+    struct PointValue {
+        public decimal Original,Need,Cap,Sent,Cover,Spare,Short;
+        public string Util {get{return Cap==0?"—":(Need/Cap).ToString("0.#%");}}
+        public string Status {get{return Short>0?Num(Short)+" short":Spare>0?Num(Spare)+" spare":"Balanced";}}
+        public static PointValue Sum(PointValue[] v){
+            return new PointValue{Original=v.Sum(x=>x.Original),Need=v.Sum(x=>x.Need),Cap=v.Sum(x=>x.Cap),Sent=v.Sum(x=>x.Sent),
+                Cover=v.Sum(x=>x.Cover),Spare=v.Sum(x=>x.Spare),Short=v.Sum(x=>x.Short)};
+        }
+    }
+    bool IsH {get{return resourceBox.SelectedIndex==3||resourceBox.SelectedIndex==4;}}
+    PointValue At(int[] raw,MonthPlan p,int key){
+        var original=growth==0?p:new MonthPlan(raw,true,orders,ShiftCount);
+        decimal need=key==3?p.North.Sum():key==4?p.South.Sum():p.Lines[key].demand;
+        decimal before=key==3?original.North.Sum():key==4?original.South.Sum():original.Lines[key].demand;
+        decimal cap=p.Lines[key].capacity;
+        decimal sent=key==3||key==4?p.Transfer:0;
+        decimal effective=cap+(key==3?sent:-sent);
+        return new PointValue{Original=before,Need=need,Cap=cap,Sent=sent,Cover=Math.Min(need,effective),
+            Spare=Math.Max(0,effective-need),Short=Math.Max(0,need-effective)};
+    }
+    static bool FixedLimit(int[] row,int key){
+        if(key==11||key==12)return true;
+        if(key==4)return (row[9]<0||row[33]<0)&&(row[10]<0||row[34]<0);
+        int[] two={39,40,41,8,9,11,12,42,19,43,21,-1,-1,30};
+        int[] three={13,14,15,32,33,35,36,18,37,20,38,22,23,31};
+        return row[two[key]]<0||row[three[key]]<0;
+    }
+    string Scope {get{return resources[resourceBox.SelectedIndex];}}
+    string UnitsText {get{return (resourceBox.SelectedIndex==5||resourceBox.SelectedIndex==6)?"A6-equivalent slots":"engines";}}
+    string DetailsText(PointValue v,string periodName){
+        return periodName+"   /   "+Scope+"\n"+ScenarioTitle+"   ·   "+UnitsText+"\nOriginal  "+Num(v.Original)+"     Adjusted  "+Num(v.Need)+
+        "\n"+"Installed capacity"+"  "+Num(v.Cap)+"     Covered  "+Num(v.Cover)+"\nUtilization  "+v.Util+"     Surplus  "+Num(v.Spare)+"     Shortfall  "+Num(v.Short)+
+        (v.Sent>0?"\nAutomatic transfer   South → North   "+Num(v.Sent):"");
+    }
+}

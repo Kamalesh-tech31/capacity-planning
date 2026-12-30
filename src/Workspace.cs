@@ -9,16 +9,16 @@ using System.Windows.Media;
 using System.Windows.Shapes;
 
 public partial class Planner {
-    static readonly string[] navIds={"Overview","Inputs","Details","Annual","CompareNav"};
-    static readonly string[] navTitles={"Dashboard","Edit inputs","Breakdown","Annual heatmap","Compare plans"};
-    static readonly string[] pages={"Summary","Editor","Report","Year","Compare"};
+    static readonly string[] navIds={"Overview","Inputs","Details","Annual","History"};
+    static readonly string[] navTitles={"Overview","What-if Analysis","Breakdown","Annual Heatmap","Revision History"};
+    static readonly string[] pages={"Summary","Editor","Report","Year","Log"};
     static readonly string[] glyphs={
         "M2,2 H9 V9 H2 Z M13,2 H20 V9 H13 Z M2,13 H9 V20 H2 Z M13,13 H20 V20 H13 Z",
         "M2,5 H8 M12,5 H20 M2,16 H13 M17,16 H20 M8,2 H12 V8 H8 Z M13,13 H17 V19 H13 Z",
         "M2,3 H20 V19 H2 Z M2,8 H20 M2,13.5 H20 M9,8 V19",
         "M2,4 H20 V20 H2 Z M2,9 H20 M6,1 V6 M16,1 V6 M7,13 H9 M13,13 H15 M7,16 H9 M13,16 H15",
         "M2,6 H20 L15,1 M20,16 H2 L7,21",
-        "M2,11 H20 M11,2 V20",
+        "M3,9 A9,9 0 1 1 4,16 M3,3 V9 H9 M11,6 V12 L15,14",
         "M2,20 V13 H6 V20 Z M9,20 V8 H13 V20 Z M16,20 V2 H20 V20 Z",
         "M2,11 A9,9 0 1 0 20,11 A9,9 0 1 0 2,11 M11,11 L15,6",
         "M11,2 L21,20 H1 Z M11,8 V13 M11,16 V17",
@@ -30,159 +30,182 @@ public partial class Planner {
             StrokeLineJoin=PenLineJoin.Round,StrokeStartLineCap=PenLineCap.Round,StrokeEndLineCap=PenLineCap.Round});
         return canvas;
     }
-    bool collapsed,smallWindow;
+
+    // Handle the wheel at the page before a single-line editor or horizontal table consumes it.
+    static ScrollViewer EnableScrolling(ScrollViewer page,ScrollViewer table=null){
+        page.Background=Brushes.Transparent;
+        page.PanningMode=page.HorizontalScrollBarVisibility==ScrollBarVisibility.Disabled?PanningMode.VerticalOnly:PanningMode.Both;
+        double remainder=0;
+        page.PreviewMouseWheel+=delegate(object sender,MouseWheelEventArgs e){
+            if(e.Handled||e.Delta==0||(Keyboard.Modifiers&ModifierKeys.Control)!=0)return;
+            var target=table??page;
+            bool horizontal=(Keyboard.Modifiers&ModifierKeys.Shift)!=0&&target.ScrollableWidth>0;
+            if(!horizontal)target=page;
+            // Leave an open dropdown in control of its own list.
+            var node=e.OriginalSource as DependencyObject;
+            while(node!=null&&node!=page){
+                var combo=node as ComboBox;
+                if(combo!=null&&combo.IsDropDownOpen)return;
+                node=node is Visual?VisualTreeHelper.GetParent(node):LogicalTreeHelper.GetParent(node);
+            }
+            if(node!=page)return;
+            e.Handled=true;
+            if(!horizontal&&page.ScrollableHeight<=0)return;
+            int lines=SystemParameters.WheelScrollLines;
+            if(lines<0){
+                if(horizontal){if(e.Delta>0)target.PageLeft();else target.PageRight();}
+                else if(e.Delta>0)page.PageUp();else page.PageDown();
+                return;
+            }
+            // A precision touchpad may send several partial wheel increments per line.
+            if(Math.Sign(remainder)!=Math.Sign(e.Delta))remainder=0;
+            remainder+=e.Delta/120.0*lines;
+            int steps=(int)remainder;remainder-=steps;
+            for(int i=0;i<Math.Abs(steps);i++){
+                if(horizontal){if(steps>0)target.LineLeft();else target.LineRight();}
+                else if(steps>0)page.LineUp();else page.LineDown();
+            }
+        };
+        return page;
+    }
     int heatColumns=12;
     void BuildNavigation(){
-        var nav=Ui<StackPanel>("Nav");
+        EnableScrolling(Viewport);
+        EnableScrolling(Ui<ScrollViewer>("NavScroll"));
+
         for(int i=0;i<navIds.Length;i++){
             int id=i;var b=Btn(navIds[i]);
             b.ToolTip=navTitles[i]+"   Ctrl+"+(i+1);
             b.HorizontalContentAlignment=HorizontalAlignment.Left;
             var content=new StackPanel{Orientation=Orientation.Horizontal};
-            content.Children.Add(Symbol(i,"#D7E8F3"));
-            content.Children.Add(new TextBlock{Text=navTitles[i],Margin=new Thickness(12,0,0,0),Foreground=Ink("White"),FontSize=15});
+            content.Children.Add(Symbol(i==4?5:i,Navy));
+            content.Children.Add(new TextBlock{Text=navTitles[i],Margin=new Thickness(12,0,0,0),Foreground=Ink(Dark),FontSize=14});
             b.Content=content;
             AutomationProperties.SetName(b,navTitles[i]);
-            b.Click+=delegate{Navigate(id);};
+            b.Click+=delegate{if(smallWindow)ToggleRail(false);Navigate(id);};
         }
-        Btn("Menu").Click+=delegate{collapsed=!collapsed;LayoutRail();};
-        PreviewKeyDown+=delegate(object sender,KeyEventArgs e){
-            int i=(int)e.Key-(int)Key.D1;
-            if(Keyboard.Modifiers==ModifierKeys.Control&&i>=0&&i<navIds.Length&&source!=null){
-                Navigate(i);Btn(navIds[i]).Focus();e.Handled=true;
-            }
-        };
+        Btn("Options").Click+=delegate{ToggleRail(Ui<Border>("Rail").Visibility!=Visibility.Visible);};
+        Btn("ApplyOptions").Click+=delegate{ToggleRail(false);};
         root.SizeChanged+=delegate{LayoutRail();};
-        Ui<Border>("Bar").SizeChanged+=delegate(object o,SizeChangedEventArgs e){
-            var w=e.NewSize.Width;
-            Txt("Fiscal").Visibility=w>=706?Visibility.Visible:Visibility.Collapsed;
-            Txt("Fiscal").Width=Math.Max(0,w-554);
-            period.Margin=new Thickness(0,0,w<360?2:12,0);
-            third.Margin=new Thickness(0,0,w<360?0:14,0);
-        };
-        Ui<StackPanel>("Page").SizeChanged+=delegate(object o,SizeChangedEventArgs e){
-            double w=e.NewSize.Width;
-            Ui<UniformGrid>("Fields").Columns=w>990?3:w>660?2:1;
-            Ui<UniformGrid>("Metrics").Columns=w>716?4:2;
-            Ui<UniformGrid>("Balance").Columns=w>740?4:2;
+        Ui<StackPanel>("Page").SizeChanged+=delegate(object sender,SizeChangedEventArgs change){
+            if(!change.WidthChanged)return;
+            double w=Ui<StackPanel>("Page").ActualWidth;
+            if(w==0)return;
+            Ui<StackPanel>("Identity").Width=Math.Max(140,w-43);
+            LayoutEditor(w);
+            Ui<UniformGrid>("Metrics").Columns=w>910?6:w>505?3:2;
+            Ui<UniformGrid>("Balance").Columns=w>775?4:w>365?2:1;
             Ui<UniformGrid>("Coverage").Columns=w>=940?12:w>=528?6:w>=340?4:2;
-            bool split=w>=888;
+            bool split=w>=902;
             var card=Ui<Border>("RingCard");
-            card.Width=split?Math.Min(330,w*.295):Double.NaN;
-            card.Margin=new Thickness(split?14:0,0,0,14);
+            card.Width=split?Math.Min(320,w*.267):Double.NaN;
+            card.Margin=split?new Thickness(14,0,0,14):new Thickness(0,0,0,14);
             Grid.SetColumn(card,split?1:0);Grid.SetRow(card,split?0:1);
-            compact=w<610;
+            compact=w<600;
             heatColumns=w>=880?12:w>=510?6:w>=365?3:2;
-            Ui<WrapPanel>("Legend").Visibility=compact?Visibility.Collapsed:Visibility.Visible;
-            Draw();
+            ArrangeFilters();SizeChart();Draw();if(tab==4)ShowHistory();if(tab==2)DrawBreakdown();
         };
         LayoutRail();
     }
+    bool smallWindow,layoutSet;
+    void ToggleRail(bool open){
+        Ui<Border>("Rail").Visibility=open?Visibility.Visible:Visibility.Collapsed;
+        Viewport.Visibility=smallWindow&&open?Visibility.Collapsed:Visibility.Visible;
+        Btn("ApplyOptions").Visibility=smallWindow?Visibility.Visible:Visibility.Collapsed;
+        Btn("ApplyOptions").Content="Close navigation";
+        Btn("Options").Content=smallWindow&&open?"Close":"Menu";
+    }
     void LayoutRail(){
         double w=root.ActualWidth>0?root.ActualWidth:Width;
-        smallWindow=w<706;
-        bool slim=collapsed||w<1130;
-        var rail=Ui<Border>("Rail");
-        DockPanel.SetDock(rail,smallWindow?Dock.Top:Dock.Left);rail.Width=smallWindow?Double.NaN:slim?72:208;
-        var nav=Ui<StackPanel>("Nav");
-        nav.Orientation=smallWindow?Orientation.Horizontal:Orientation.Vertical;
-        ((StackPanel)nav.Parent).Margin=smallWindow?new Thickness(6,3,6,3):new Thickness(10,14,10,14);
-        Btn("Menu").Visibility=w<1130?Visibility.Collapsed:Visibility.Visible;
-        Ui<StackPanel>("Logo").Visibility=smallWindow?Visibility.Collapsed:Visibility.Visible;
-        Ui<StackPanel>("Local").Visibility=Txt("Brand").Visibility=slim?Visibility.Collapsed:Visibility.Visible;
-        Ui<StackPanel>("Page").Margin=smallWindow?new Thickness(10):new Thickness(22,18,22,24);
-        for(int i=0;i<navIds.Length;i++){
-            var b=Btn(navIds[i]);
-            b.Margin=new Thickness(0,!smallWindow&&i==3?20:2,0,2);
-            b.Padding=new Thickness(12,7,10,7);
-            ((StackPanel)b.Content).Children[1].Visibility=slim?Visibility.Collapsed:Visibility.Visible;
+        bool small=w<1150;
+        if(!layoutSet||small!=smallWindow){smallWindow=small;ToggleRail(!small);layoutSet=true;}
+        Ui<Border>("Rail").Width=small?w:216;
+        Ui<Grid>("Header").Margin=new Thickness(w<600?8:18,8,w<600?8:18,8);
+        Grid.SetRow(Ui<WrapPanel>("Actions"),w<620?1:0);
+        Ui<WrapPanel>("Actions").Margin=new Thickness(0,w<620?6:0,0,0);
+        Ui<WrapPanel>("Actions").HorizontalAlignment=w<620?HorizontalAlignment.Left:HorizontalAlignment.Right;
+        Ui<StackPanel>("Page").Margin=w<600?new Thickness(10):new Thickness(22,16,22,24);
+        foreach(var name in navIds){
+            var b=Btn(name);b.Margin=new Thickness(0,0,4,3);b.Padding=new Thickness(10,9,10,9);
         }
-        ModeText();
-    }
-    void ModeText(){
-        string mode=tab==4?"Baseline and auto":third.IsChecked==true?"Auto plan":"Baseline";
-        Txt("PageMode").Text=months[period.SelectedIndex]+"   /   "+mode;
-        if(Ui<StackPanel>("Local").Visibility!=Visibility.Visible)Txt("PageMode").Text+="   ·   "+Txt("Source").Text+(dirty?"   ·   Temporary edits":"");
     }
     void SwitchPage(){
         for(int i=0;i<pages.Length;i++){
             bool selected=tab==i;
             var b=Btn(navIds[i]);
-            b.IsEnabled=source!=null;
-            b.Background=Ink(selected?"#17645F":"Transparent");
-            b.FontWeight=selected?FontWeights.SemiBold:FontWeights.Normal;
+            b.IsEnabled=source!=null||i==0||i==4;
+            b.Background=Ink(selected?"#C5E4FF":"Transparent");
+            string color=selected?Navy:"#F1F7FF";
+            var body=(StackPanel)b.Content;
+            ((TextBlock)body.Children[1]).Foreground=Ink(color);
+            ((Path)((Canvas)body.Children[0]).Children[0]).Stroke=Ink(color);
             AutomationProperties.SetItemStatus(b,selected?"Current page":"");
-            bool visible=selected&&source!=null&&(i==1||invalid<0);
-            Ui<FrameworkElement>(pages[i]).Visibility=visible?Visibility.Visible:Visibility.Collapsed;
+            Ui<FrameworkElement>(pages[i]).Visibility=selected&&(source!=null||i==4)&&(i==1||invalid<0)?Visibility.Visible:Visibility.Collapsed;
         }
+        ShowStart();
         Txt("PageTitle").Text=tab==0?"Capacity overview":navTitles[tab];
-        Txt("Draft").Text=dirty?"Temporary edits":"";
-        third.Visibility=tab==4?Visibility.Collapsed:Visibility.Visible;
-        ModeText();
+        Ui<TextBlock>("PracticeWarning").Visibility=source!=null&&tab!=4&&Practice?Visibility.Visible:Visibility.Collapsed;
+        Txt("Draft").Text=source==null?"":dirty?"Temporary scenario":trialTitle;
+        Ui<WrapPanel>("Heading").Visibility=tab==2||(tab==0&&source==null)?Visibility.Collapsed:Visibility.Visible;
+        var icon=Ui<Viewbox>("PageIcon");
+        if(!Equals(icon.Tag,tab)){icon.Child=Symbol(tab==4?5:tab,Ocean);icon.Tag=tab;}
+        Ui<StackPanel>("OptionsBody").Visibility=tab==0&&source!=null?Visibility.Visible:Visibility.Collapsed;
+        var dock=Ui<WrapPanel>("TuningDock");
+        var panel=Ui<WrapPanel>("Tuning");
+        if(tab!=0&&panel.Parent!=dock){
+            tuningHome=(Panel)panel.Parent;tuningHome.Children.Remove(panel);dock.Children.Insert(0,panel);
+        }else if(tab==0&&panel.Parent==dock){
+            dock.Children.Remove(panel);tuningHome.Children.Insert(1,panel);
+        }
+        var month=(FrameworkElement)period.Parent;
+        var filters=Ui<WrapPanel>("Filters");
+        var host=tab==1?dock:filters;
+        if(month.Parent!=host){((Panel)month.Parent).Children.Remove(month);host.Children.Insert(0,month);}
+        if(host==dock)month.Width=132;
+        Ui<WrapPanel>("TrialActions").Visibility=tab==1?Visibility.Visible:Visibility.Collapsed;
+        panel.Visibility=tab==4||source==null?Visibility.Collapsed:Visibility.Visible;
+        ArrangeFilters();
+        if(tab==1)DrawTrial();else Txt("Impact").Text="";
+        SizeChart();if(tab==4)ShowHistory();
+        BreakdownMode(tab==2);if(tab==2)DrawBreakdown();
     }
-    void AddMetric(StackPanel item,string caption,string color){
-        var metrics=Ui<UniformGrid>("Metrics");int i=metrics.Children.Count;
-        string[] colors={"#1A67B2",Green,"#226680",color};
-        string[] fills={"#E9F3FF",Pale,"#E8F3F8",color==Warn?"#FFEDE4":Pale};
-        var cell=new DockPanel{Margin=new Thickness(2,2,6,2)};
-        var icon=new Border{Background=Ink(fills[i]),CornerRadius=new CornerRadius(9),Child=Symbol(i==0?6:i==1?2:i==2?7:color==Warn?8:9,colors[i]),
-            Padding=new Thickness(9),VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,10,0)};
-        DockPanel.SetDock(icon,Dock.Left);
-        if(Ui<StackPanel>("Page").ActualWidth>=370)cell.Children.Add(icon);
-        cell.Children.Add(item);metrics.Children.Add(cell);
+    Panel tuningHome;
+    void ArrangeFilters(){
+        if(tab!=0)return;
+        double w=Ui<StackPanel>("Page").ActualWidth;
+        var filters=Ui<WrapPanel>("Filters");
+        double[] widths={143,168,240};
+        int i=0;
+        foreach(FrameworkElement item in filters.Children){
+            double span=w>=600?widths[i]:w>=342?Math.Floor(w/2)-11:Math.Max(130,w-12);
+            item.Width=span;i++;
+        }
     }
     static Point OnRing(double fraction){
-        double a=fraction*2*Math.PI;
-        return new Point(77+66*Math.Sin(a),77-66*Math.Cos(a));
+        return new Point(77+66*Math.Sin(fraction*2*Math.PI),77-66*Math.Cos(fraction*2*Math.PI));
     }
-    void CoverageRing(MonthPlan p,int key){
-        var load=p.Lines[key];
-        int total=key==3?p.North.Sum():(int)load.demand;
-        int missing=key==3?p.NorthShort:(int)Math.Max(0,-load.Gap);
-        int[] amounts={total-missing,0,missing};
-        string[] labels={"Covered","From South","Still short"};
-        if(key==3){
-            amounts[0]=p.PnrBuilt.Sum();amounts[1]=p.Transfer;labels[0]="Built at PNR";
-        }else if(key==4){
-            amounts[0]=p.SouthBuilt.Sum();amounts[1]=p.Transfer;labels[0]="For South";labels[1]="For North";
-        }
-        string[] colors={"#087E74","#3675C5","#D55529"};
-        Txt("RingTitle").Text=key==3?"H North coverage":key==4?"H South allocation":key>=11&&key<=12?"Supply reference":"Load coverage";
-        Txt("RingCaption").Text=Num(total)+(key==5||key==6?" A6-equivalent slots":key==4?" engines assigned":" engines required");
-        Txt("Covered").Text=total==0?"—":((total-missing)/(decimal)total).ToString("0.#%");
-        var ring=Ui<Canvas>("Donut");ring.Children.Clear();
-        ring.Children.Add(new Ellipse{Width=154,Height=154,StrokeThickness=22,Stroke=Ink("#EDF2F5")});
-        var legend=Ui<StackPanel>("Shares");legend.Children.Clear();
-        double start=0;
-        for(int i=0;i<3;i++){
-            if(i==1&&key!=3&&key!=4)continue;
-            double part=total==0?0:amounts[i]/(double)total;
-            if(part>0){
-                var fig=new PathFigure{StartPoint=OnRing(start),IsFilled=false};
-                fig.Segments.Add(new ArcSegment(OnRing(start+Math.Min(.999999,part)),new Size(66,66),0,part>.5,SweepDirection.Clockwise,true));
-                var arc=new Path{Stroke=Ink(colors[i]),StrokeThickness=22,Data=new PathGeometry(new[]{fig}),ToolTip=labels[i]+"   "+Num(amounts[i])};
-                ring.Children.Add(arc);start+=part;
-            }
-            var row=new DockPanel{Margin=new Thickness(0,3,0,3)};
-            row.Children.Add(new Ellipse{Width=10,Height=10,Fill=Ink(colors[i]),Margin=new Thickness(0,0,8,0)});
-            row.Children.Add(Label(labels[i],14,Muted));
-            var count=Label(Num(amounts[i]),14,Dark,true);count.TextAlignment=TextAlignment.Right;
-            row.Children.Add(count);legend.Children.Add(row);
-        }
-    }
-}
-
-public partial class Planner {
     void OpenLine(int line,int month){
         period.SelectedIndex=month;
-        var selector=Ui<ComboBox>("Line");
+        var selector=resourceBox;
         selector.SelectedIndex=line;
-        Navigate(0);selector.Focus();
+        Navigate(0);lineBox.Focus();
+    }
+    void SummaryRow(StackPanel panel,string[] names,int[] counts,int[] icons){
+        var row=new UniformGrid{Columns=compact?1:3,Margin=new Thickness(-4,0,-4,10)};
+        for(int i=0;i<3;i++){
+            string color=i==1?Scarlet:i==2?Forest:Ocean;
+            var body=Figure(names[i],Num(counts[i]),"",color,22);
+            row.Children.Add(Tile(Illustrated(icons[i],color,body),i==1?"#FFF0F2":i==2?"#E3F4EC":"#E3EDFD",9));
+        }
+        panel.Children.Add(row);
     }
     void Heatmap(MonthPlan[] plans){
         var panel=Ui<StackPanel>("Heat");panel.Children.Clear();
+        int risks=plans.Count(plan=>plan.Lines.Any(v=>v.Gap<0));
+        SummaryRow(panel,new[]{"Resources tracked","Months with shortages","Months without line shortages"},
+            new[]{resources.Length,risks,12-risks},new[]{3,7,8});
         panel.Children.Add(Label("Monthly capacity by resource",20,Dark,true));
-        panel.Children.Add(Label("Select a month to inspect the line. Green cells meet demand. Orange cells show a shortage. BOF uses supply references.",14,Muted));
+        panel.Children.Add(Label("Select a month to inspect the line. Green cells meet demand. Red cells show a shortage. BOF uses supply references.",14,Muted));
         for(int start=0;start<12;start+=heatColumns){
             var grid=new Grid{Margin=new Thickness(0,12,0,10)};
             grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(heatColumns<=3?112:175)});
@@ -202,49 +225,13 @@ public partial class Planner {
                     string text=resources[r]+", "+months[m]+", load "+Num(v.demand)+", capacity "+Num(v.capacity)+", "+v.Status;
                     string display=v.capacity==0?(v.demand==0?"Idle":"Short"):v.Gap==0?"Full":v.Use;
                     var tile=new Button{ToolTip=text,Content=Label(display,12,v.Gap<0?Warn:Green,true),
-                        Background=Ink(v.Gap<0?"#FFE1D2":v.Gap==0?"#B9E5DE":Pale),Padding=new Thickness(1),Margin=new Thickness(2)};
+                        Background=Ink(v.Gap<0?"#FFE3E6":v.Gap==0?"#C9EBD8":Pale),Padding=new Thickness(1),Margin=new Thickness(2)};
                     AutomationProperties.SetName(tile,text);
                     tile.Click+=delegate{OpenLine(line,m);};
                     Grid.SetRow(tile,r+1);Grid.SetColumn(tile,j+1);grid.Children.Add(tile);
                 }
             }
             panel.Children.Add(grid);
-        }
-    }
-    void ComparePlans(int month){
-        var panel=Ui<StackPanel>("Comparison");panel.Children.Clear();
-        int[] x=ParseRow(edits[month]);
-        var baseline=new MonthPlan(x,false,orders);var auto=new MonthPlan(x,true,orders);
-        panel.Children.Add(Label("Monthly shortage comparison",20,Dark,true));
-        panel.Children.Add(Label("Both plans use the same inputs. The baseline uses two shifts where supplied without transfers.",15,Muted));
-        Section(panel,"H assembly + test");
-        panel.Children.Add(Label(auto.NorthText,16,Dark,true));
-        panel.Children.Add(Label(auto.SouthText,14,Muted));
-        panel.Children.Add(Label(auto.ShiftText,15,Green,true));
-        if(auto.SupplyWarning.Length>0)panel.Children.Add(Label(auto.SupplyWarning,14,Warn,true));
-        Section(panel,"Shortage by resource");
-        panel.Children.Add(Label("A assembly uses whole A6-equivalent slots. Select a row to explore the resource on the dashboard.",14,Muted));
-        for(int r=-1;r<resources.Length;r++){
-            int id=r;
-            if(compact&&id<0)continue;
-            decimal before=id<0?0:Math.Max(0,-baseline.Lines[id].Gap);
-            decimal after=id<0?0:Math.Max(0,-auto.Lines[id].Gap);
-            var values=id<0?new[]{"Resource","Baseline","Auto plan","Reduction"}:new[]{resources[id],Num(before),Num(after),Num(before-after)};
-            Grid row=new Grid();
-            if(compact){
-                var item=new StackPanel();item.Children.Add(Label(values[0],15,Dark,true));
-                item.Children.Add(Label("Baseline "+values[1]+"  /  Auto "+values[2]+"  /  Reduction "+values[3],14,after>0?Warn:Muted));row.Children.Add(item);
-            }else{
-                foreach(int w in new[]{37,21,21,21})row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(w,GridUnitType.Star)});
-                for(int k=0;k<4;k++){
-                    var value=Label(values[k],id<0?13:15,id<0?Muted:k==2&&after>0?Warn:k==3&&after<before?Green:Dark,k!=1);
-                    value.TextAlignment=k==0?TextAlignment.Left:TextAlignment.Right;Grid.SetColumn(value,k);row.Children.Add(value);
-                }
-            }
-            if(id<0){row.Margin=new Thickness(12,14,12,8);panel.Children.Add(row);continue;}
-            var button=new Button{Content=row,HorizontalContentAlignment=HorizontalAlignment.Stretch,Padding=new Thickness(10,3,10,3),Background=Ink(id%2==0?"#F3F7F9":"White")};
-            AutomationProperties.SetName(button,values[0]+", baseline shortage "+values[1]+", auto shortage "+values[2]+", reduction "+values[3]);
-            button.Click+=delegate{OpenLine(id,month);};panel.Children.Add(button);
         }
     }
 }

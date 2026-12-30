@@ -17,7 +17,7 @@ public partial class Planner {
         int n=(count*3+2)/5;
         return north?n:count-n;
     }
-    static int Slots(int a4,int factor){return (a4*100+factor-1)/factor;}
+    static int Slots(int a4,int factor){return (int)(((long)a4*100+factor-1)/factor);}
     static int Equivalent(int[] x,bool north){
         return AShare(x[4]+x[24],north)+Slots(AShare(x[3],north),north?124:142);
     }
@@ -47,8 +47,16 @@ public partial class Planner {
             if(two<0||!auto||demand<=two||three<=two)return Base(two,three);
             Shifts.Add(line);return three;
         }
-        public MonthPlan(int[] x,bool auto,Orders order=null) {
+        public MonthPlan(int[] x,bool auto,Orders order=null,int shift=0) {
             order=order??new Orders();
+            // An explicit shift fixes the limits before dispatch. Single limits stay fixed.
+            if(shift!=0){
+                x=(int[])x.Clone();
+                foreach(var l in limits.Where(l=>l.Two>=0)){
+                    int value=shift==3 && x[l.Three]>=0?x[l.Three]:Base(x[l.Two],x[l.Three]);
+                    x[l.Two]=x[l.Three]=value;
+                }
+            }
             North=Split(x);
             South=Enumerable.Range(0,3).Select(i=>x[i]-North[i]).ToArray();
             int n=North.Sum(),s=South.Sum();
