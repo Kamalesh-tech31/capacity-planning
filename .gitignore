@@ -1,0 +1,26 @@
+# Internal inputs and local work
+.bonsai/
+.vs/
+bin/
+obj/
+*.exe
+*.dll
+*.pdb
+*.zip
+*.xlsx
+*.xls
+!/Sample-Demand.xls
+*.xlsm
+*.pptx
+*.ppt
+*.docx
+*.pdf
+*.csv
+*.user
+~$*
+/docs/*
+!/docs/plans/
+/docs/plans/*
+!/docs/plans/2026-12-30-fy27-engine-logic.md
+/releases/*
+!/releases/EnginePlanner-Source.txt
