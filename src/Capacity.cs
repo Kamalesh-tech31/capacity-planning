@@ -327,12 +327,12 @@ public partial class Planner {
         SaveCapacity(rows,path);scenarioHistory=false;
         if(source==null){Notice("");Record("Capacity import",draft.FileName,false);Navigate(0);Btn("StartDemand").Focus();return;}
         var prefs=basePriority;
-        int shift=baseShift;
+        var schedule=baseShifts;
         decimal percent=baseGrowth;
-        string changes=Difference(rows,shift,percent,prefs);
+        string changes=Difference(rows,schedule,percent,prefs);
         SetPriorities(prefs);
         Activate(rows,demandName);
-        baseShift=shift;baseGrowth=percent;SetScenario(shift,percent);
+        baseShifts=schedule;shifts=(int[])schedule.Clone();baseGrowth=percent;SetGrowth(percent);
         var included=draft.Rows.Where(r=>!r.Removed).ToArray();
         var focus=included.FirstOrDefault(r=>r.OriginalTwo!=r.Two||r.OriginalThree!=r.Three)??included[0];
         int key=inputLines[focus.Spec.Three];

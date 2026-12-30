@@ -47,12 +47,15 @@ public partial class Planner {
             if(two<0||!auto||demand<=two||three<=two)return Base(two,three);
             Shifts.Add(line);return three;
         }
-        public MonthPlan(int[] x,bool auto,Orders order=null,int shift=0) {
+        public readonly int Month;
+        public MonthPlan(int[] x,bool auto,Orders order=null,int[] schedule=null,int month=0) {
+            Month=month;
             order=order??new Orders();
             // An explicit shift fixes the limits before dispatch. Single limits stay fixed.
-            if(shift!=0){
+            if(schedule!=null){
                 x=(int[])x.Clone();
                 foreach(var l in limits.Where(l=>l.Two>=0)){
+                    int shift=schedule[Slot(inputLines[l.Three],month)];
                     int value=shift==3 && x[l.Three]>=0?x[l.Three]:Base(x[l.Two],x[l.Three]);
                     x[l.Two]=x[l.Three]=value;
                 }

@@ -6,13 +6,30 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 
 public partial class Planner {
-    ComboBox resourceBox,processBox,lineBox,shiftBox,growthBox;
+    ComboBox resourceBox,processBox,lineBox,growthBox;
     TextBox custom;
     FrameworkElement customGroup;
     decimal growth;
     bool syncing;
-    int ShiftCount {get{return shiftBox.SelectedIndex+2;}}
-    string ScenarioTitle {get{return ShiftCount+" shifts  ·  +"+growth.ToString("0.####")+"%";}}
+    static int[] Schedule(int shift){return Enumerable.Repeat(shift,12*resources.Length).ToArray();}
+    int[] shifts=Schedule(3),baseShifts=Schedule(3);
+    static int Slot(int key,int month){return month*resources.Length+key;}
+    string ScenarioTitle {get{return "Growth  +"+growth.ToString("0.####")+"%";}}
+    string ShiftLabel(int key,int month){
+        return FixedLimit(ParseRow(edits[month]),key)?"Fixed limit":shifts[Slot(key,month)]+" shifts";
+    }
+    void ChangeShift(int key,int month,int shift){
+        bool changed=false;
+        for(int m=0;m<12;m++){
+            if(month>=0&&month!=m||FixedLimit(ParseRow(edits[m]),key))continue;
+            int slot=Slot(key,m);
+            if(shifts[slot]==shift)continue;
+            shifts[slot]=shift;changed=true;
+        }
+        if(changed)dirty=true;
+        if(month>=0&&period.SelectedIndex!=month)period.SelectedIndex=month;
+        else if(changed)RefreshView();
+    }
     static readonly string[] engines={"A6","H6 2V","H6 4V","H4,H6 2V,H6 4V","H4,H6 2V,H6 4V","A4,A6","A4,A6","P15","P15","ZD30","ZD30","H4","A4","H2,H4,H6 2V"};
     // The FY27 integer model supports at most double the validated input range.
     static decimal GrowthLimit(){
@@ -48,10 +65,9 @@ public partial class Planner {
         resourceBox=new ComboBox{ItemsSource=resources,SelectedIndex=3};
         SyncLine(3);
         var reset=new Button{Content="Reset filters",MinWidth=112,Foreground=Ink(Ocean),Background=Ink("#E2EDFA"),VerticalAlignment=VerticalAlignment.Bottom,Margin=new Thickness(0,0,0,8),FontSize=14};
-        reset.Click+=delegate{resourceBox.SelectedIndex=3;period.SelectedIndex=11;SetScenario(baseShift,baseGrowth);Ui<CheckBox>("Filter").IsChecked=false;RefreshView();};
+        reset.Click+=delegate{resourceBox.SelectedIndex=3;period.SelectedIndex=11;SetGrowth(baseGrowth);Ui<CheckBox>("Filter").IsChecked=false;RefreshView();};
         Ui<WrapPanel>("PlanningRow").Children.Add(reset);
         var tune=Ui<WrapPanel>("Tuning");
-        shiftBox=Choice(tune,"Shift",108,new[]{"2 Shift","3 Shift"},1);
         growthBox=Choice(tune,"Demand increase (%)",155,new[]{"0%","10%","20%","Custom"},0);
         custom=new TextBox{Height=44,VerticalContentAlignment=VerticalAlignment.Center,Padding=new Thickness(8,0,8,0)};
         var group=new WrapPanel();
@@ -66,7 +82,6 @@ public partial class Planner {
         };
         processBox.SelectionChanged+=delegate{if(!syncing&&processBox.SelectedIndex>=0)resourceBox.SelectedIndex=processes[processBox.SelectedIndex][0];};
         lineBox.SelectionChanged+=delegate{if(!syncing&&lineBox.SelectedIndex>=0)resourceBox.SelectedIndex=processes[processBox.SelectedIndex][lineBox.SelectedIndex];};
-        shiftBox.SelectionChanged+=delegate{if(!loading){dirty=true;RefreshView();}};
         growthBox.SelectionChanged+=delegate{
             bool show=growthBox.SelectedIndex==3;
             customGroup.Visibility=show?Visibility.Visible:Visibility.Collapsed;SizeChart();
@@ -96,7 +111,7 @@ public partial class Planner {
             row[i]=(int)decimal.Round(original[i]*(1+percentage/100),0,MidpointRounding.AwayFromZero);
         return row;
     }
-    MonthPlan Plan(int[] raw){return new MonthPlan(Adjusted(raw),true,orders,ShiftCount);}
+    MonthPlan Plan(int[] raw,int month){return new MonthPlan(Adjusted(raw),true,orders,shifts,month);}
     struct PointValue {
         public decimal Original,Need,Cap,Sent,Cover,Spare,Short;
         public string Util {get{return Cap==0?"—":(Need/Cap).ToString("0.#%");}}
@@ -108,7 +123,7 @@ public partial class Planner {
     }
     bool IsH {get{return resourceBox.SelectedIndex==3||resourceBox.SelectedIndex==4;}}
     PointValue At(int[] raw,MonthPlan p,int key){
-        var original=growth==0?p:new MonthPlan(raw,true,orders,ShiftCount);
+        var original=growth==0?p:new MonthPlan(raw,true,orders,shifts,p.Month);
         decimal need=key==3?p.North.Sum():key==4?p.South.Sum():p.Lines[key].demand;
         decimal before=key==3?original.North.Sum():key==4?original.South.Sum():original.Lines[key].demand;
         decimal cap=p.Lines[key].capacity;

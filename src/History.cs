@@ -10,7 +10,7 @@ public partial class Planner {
     int[][] baseline;
     int[] basePriority,dispatch=new int[3];
     decimal baseGrowth;
-    int baseShift;
+
     string trialTitle="Working plan",revision="";
     string testArchive=null;
     string scenarioDemand,scenarioCapacity;
@@ -26,8 +26,8 @@ public partial class Planner {
     }
     void CaptureSettings(){basePriority=(int[])dispatch.Clone();}
     Orders BaseOrders(){return new Orders{Auto=permutations[basePriority[0]],A4First=basePriority[1]==0,Psb=basePriority[2]==0?null:permutations[basePriority[2]-1]};}
-    void SetScenario(int shift,decimal percent){
-        loading=true;growth=percent;shiftBox.SelectedIndex=shift-2;
+    void SetGrowth(decimal percent){
+        loading=true;growth=percent;
         growthBox.SelectedIndex=percent==0?0:percent==10?1:percent==20?2:3;
         custom.Text=percent.ToString();loading=false;
     }
@@ -39,11 +39,15 @@ public partial class Planner {
     void ResetTrial(){
         if(!DiscardTrial())return;
         for(int m=0;m<12;m++)Reset(m);
-        RestoreSource();SetPriorities(basePriority);SetScenario(baseShift,baseGrowth);dirty=false;trialTitle="Working plan";ShowMonth();
+        RestoreSource();SetPriorities(basePriority);shifts=(int[])baseShifts.Clone();SetGrowth(baseGrowth);dirty=false;trialTitle="Working plan";ShowMonth();
     }
-    string Difference(int[][] values,int shift,decimal percent,int[] priority){
+    string Difference(int[][] values,int[] schedule,decimal percent,int[] priority){
         var diff=new StringBuilder();
-        if(shift!=baseShift)diff.AppendLine("Shift   "+baseShift+" → "+shift);
+        for(int m=0;m<12;m++)for(int k=0;k<resources.Length;k++){
+            int slot=Slot(k,m);
+            if(schedule[slot]!=baseShifts[slot]&&!FixedLimit(values[m],k))
+                diff.AppendLine(months[m]+"   "+resources[k]+"   "+baseShifts[slot]+"S → "+schedule[slot]+"S");
+        }
         if(percent!=baseGrowth)diff.AppendLine("Demand growth   "+baseGrowth+"% → "+percent+"%");
         if(!priority.SequenceEqual(basePriority))diff.AppendLine("Saved dispatch settings differ.");
         for(int m=0;m<12;m++)for(int i=0;i<fields.Length;i++){
@@ -72,11 +76,11 @@ public partial class Planner {
                 var prefs=(int[])dispatch.Clone();
                 bool h2=kind=="Scenario"&&tab==1&&Ui<ComboBox>("ImpactLine").SelectedIndex==14;
                 if(h2)entry.Add(new XAttribute("h2",true));
-                entry.Add(new XAttribute("shift",ShiftCount),new XAttribute("growth",growth),new XAttribute("priority",String.Join(",",prefs)),
+                entry.Add(new XAttribute("shift",3),new XElement("shifts",String.Join(",",shifts)),new XAttribute("growth",growth),new XAttribute("priority",String.Join(",",prefs)),
                     new XAttribute("source",Txt("Source").Text),new XAttribute("demand",scenarioDemand??demandName),new XAttribute("capacity",scenarioCapacity??Path.GetFileName(book)),new XAttribute("month",period.SelectedIndex),new XAttribute("line",resourceBox.SelectedIndex),
                     new XAttribute("engine",0),new XAttribute("view",0),
                     new XAttribute("scope",(h2?"H2 bought outside":Scope)+"   /   "+months[period.SelectedIndex]+"   /   "+ScenarioTitle),
-                    new XAttribute("transfer",IsH&&!h2?data.Sum(r=>At(r,Plan(r),resourceBox.SelectedIndex).Sent):0),new XElement("changes",changes??Difference(data,ShiftCount,growth,prefs)));
+                    new XAttribute("transfer",IsH&&!h2?data.Select(Plan).Sum(p=>p.Transfer):0),new XElement("changes",changes??Difference(data,shifts,growth,prefs)));
                 if(kind=="Demand import")entry.Add(new XAttribute("total",Num(data.Sum(x=>AutoTotal(x)+Lcv(x)+Psb(x)))+" engines"));
                 if(kind=="Demand import"&&parsedDemand!=null){
                     var audit=new XElement("review");
@@ -96,6 +100,12 @@ public partial class Planner {
         if(!Directory.Exists(ArchiveFolder))return new XElement[0];
         return Directory.GetFiles(ArchiveFolder,"*.xml").OrderByDescending(s=>s).Select(s=>XElement.Load(s)).ToArray();
     }
+    static int[] SavedSchedule(XElement entry){
+        var node=entry.Element("shifts");
+        var schedule=node==null?Schedule((int)entry.Attribute("shift")):Numbers(node.Value);
+        if(schedule.Length!=resources.Length*12||schedule.Any(n=>n!=2&&n!=3))throw new InvalidDataException("Invalid monthly shift schedule.");
+        return schedule;
+    }
     void LoadRevision(XElement entry,bool working){
         var data=Rows(entry);var prefs=Numbers((string)entry.Attribute("priority"));
         int shift=(int)entry.Attribute("shift");decimal percent=(decimal)entry.Attribute("growth");
@@ -103,9 +113,10 @@ public partial class Planner {
             throw new InvalidDataException("Review revision settings and growth limit.");
         int line=(int)entry.Attribute("line"),month=(int)entry.Attribute("month"),engine=(int)entry.Attribute("engine"),view=(int)entry.Attribute("view");
         if(line<0||line>=resources.Length||month<0||month>=12||view<0||view>1||engine<0||engine>(engines[line].Contains(",")?engines[line].Split(',').Length:0))throw new InvalidDataException("Unknown saved scope.");
+        shifts=SavedSchedule(entry);
         if(working){
             if(source==null)source=CopyPlan(data);
-            baseline=CopyPlan(data);sample=data;basePriority=prefs;baseGrowth=percent;baseShift=shift;
+            baseline=CopyPlan(data);sample=data;basePriority=prefs;baseGrowth=percent;baseShifts=(int[])shifts.Clone();
             revision=(string)entry.Attribute("id");Txt("Source").Text=(string)entry.Attribute("source");
             demandName=(string)entry.Attribute("demand")??"Saved demand";book=(string)entry.Attribute("capacity")??"Saved capacity";
         }
@@ -113,7 +124,7 @@ public partial class Planner {
         Txt("Source").Text=(string)entry.Attribute("source");
         Txt("InputNote").Text="Saved inputs from local history. Reset all returns to the working plan.";
         for(int m=0;m<12;m++)edits[m]=data[m].Select(n=>n<0?"":n.ToString()).ToArray();
-        SetPriorities(prefs);SetScenario(shift,percent);
+        SetPriorities(prefs);SetGrowth(percent);
         period.SelectedIndex=(int)entry.Attribute("month");resourceBox.SelectedIndex=(int)entry.Attribute("line");
         dirty=false;trialTitle=working?"Working plan":"Scenario · "+(string)entry.Attribute("title");
         ShowMonth();
@@ -149,7 +160,7 @@ public partial class Planner {
         var rows=Rows(entry);
         var priority=Numbers((string)entry.Attribute("priority"));
         int shift=(int)entry.Attribute("shift");decimal percent=(decimal)entry.Attribute("growth");
-        string changes=Difference(rows,shift,percent,priority);
+        string changes=Difference(rows,SavedSchedule(entry),percent,priority);
         var body=new StackPanel();
         decimal before=baseline.Select(r=>Scaled(r,baseGrowth)).Sum(r=>(decimal)Lcv(r)+AutoTotal(r)+Psb(r));
         decimal after=rows.Select(r=>Scaled(r,percent)).Sum(r=>(decimal)Lcv(r)+AutoTotal(r)+Psb(r));
@@ -167,7 +178,7 @@ public partial class Planner {
         if(!Record("Working plan","Promoted · "+(string)entry.Attribute("title"),true)){Txt("Source").Text=old;demandName=oldDemand;book=oldBook;return;}
         SaveCapacity(rows,book);
         inputNote="Working plan promoted from a saved scenario.";RestoreSource();
-        baseline=CopyPlan(rows);sample=rows;CaptureSettings();baseGrowth=growth;baseShift=ShiftCount;trialTitle="Working plan";ShowMonth();Navigate(0);
+        baseline=CopyPlan(rows);sample=rows;CaptureSettings();baseGrowth=growth;baseShifts=(int[])shifts.Clone();trialTitle="Working plan";ShowMonth();Navigate(0);
     }
     static string TransferNote(XElement entry){
         int line=(int)entry.Attribute("line");

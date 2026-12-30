@@ -67,7 +67,7 @@ public partial class Planner {
         Btn("Sample").Click+=delegate{ImportFile(SamplePath,false,false,true);};
         Btn("StartCapacity").Click+=delegate{Pick(true);};
         Btn("StartDemand").Click+=delegate{Pick();};
-        Btn("Reset").Click+=delegate{Reset(period.SelectedIndex);ShowMonth();};
+        Btn("Reset").Click+=delegate{int m=period.SelectedIndex;Reset(m);Array.Copy(baseShifts,Slot(0,m),shifts,Slot(0,m),resources.Length);ShowMonth();};
         BuildNavigation();
 
 
@@ -200,7 +200,7 @@ public partial class Planner {
         var impact=Txt("Impact");
         if(invalid>=0||key<0){impact.Text=Txt("Notice").Text;impact.Foreground=Ink(Scarlet);return;}
         var x=Adjusted(ParseRow(edits[m]));var orig=Scaled(baseline[m],baseGrowth);
-        var plans=new[]{new MonthPlan(orig,true,BaseOrders(),baseShift),new MonthPlan(x,true,orders,ShiftCount)};
+        var plans=new[]{new MonthPlan(orig,true,BaseOrders(),baseShifts,m),new MonthPlan(x,true,orders,shifts,m)};
         var data=new[]{orig,x};
         var values=new ResourceValue[2];
         for(int i=0;i<2;i++){
@@ -212,7 +212,7 @@ public partial class Planner {
         var a=values[0];var b=values[1];
         bool small=Ui<StackPanel>("Page").ActualWidth<960;
         var titles=new[]{"All engines",key==5||key==6?"Slot demand":"Line demand","Line capacity","Net gap"};
-        Txt("TrialScope").Text=(string)Ui<ComboBox>("ImpactLine").SelectedItem+"   ·   "+months[m];
+        Txt("TrialScope").Text=(string)Ui<ComboBox>("ImpactLine").SelectedItem+"   ·   "+months[m]+(key<14?"   /   "+ShiftLabel(key,m):"");
         var before=new[]{Num(Lcv(orig)+AutoTotal(orig)+Psb(orig)),Num(a.Need),a.Capacity,a.Signed};
         var after=new[]{Num(Lcv(x)+AutoTotal(x)+Psb(x)),Num(b.Need),b.Capacity,b.Signed};
         for(int i=0;i<4;i++){
@@ -269,7 +269,7 @@ public partial class Planner {
     }
     void Activate(int[][] demand,string file){
         scenarioDemand=scenarioCapacity=null;sample=demand;dirty=false;trialTitle="Working plan";baseline=CopyPlan(sample??source);
-        CaptureSettings();SetScenario(3,0);baseShift=3;baseGrowth=0;
+        CaptureSettings();SetGrowth(0);baseShifts=Schedule(3);shifts=Schedule(3);baseGrowth=0;
         Ui<CheckBox>("Filter").IsChecked=false;
         for(int m=0;m<12;m++)Reset(m);
         Txt("Source").Text=(sample==null?file:"Demand   "+file+"     /     Capacity   "+Path.GetFileName(book));
@@ -285,7 +285,7 @@ public partial class Planner {
         if(capacity&&source==null){Notice("");Record("Capacity import",file,false);Navigate(0);Btn("StartDemand").Focus();return;}
         if(savedCapacity==null)throw new InvalidDataException("Import capacity before demand.");
         if(!capacity&&!full)for(int m=0;m<12;m++)foreach(int i in capacityFields)rows[m][i]=savedCapacity[m][i];
-        string diff=baseline==null?"Initial demand import":Difference(rows,3,0,dispatch);
+        string diff=baseline==null?"Initial demand import":Difference(rows,Schedule(3),0,dispatch);
         if(!capacity){demandName=file;inputNote=note;}
         source=rows;
         Activate(rows,demandName);

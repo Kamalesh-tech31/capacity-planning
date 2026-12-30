@@ -73,11 +73,11 @@ public partial class Planner {
         Metric("Original demand",Num(v.Original),Dark);Metric("Capacity",Num(v.Cap),Dark);
         Metric("Serviced demand",Num(v.Cover),Blue);Metric("Utilization",v.Util,Dark);
         Metric("Surplus",Num(v.Spare),Green);Metric("Shortfall",Num(v.Short),v.Short>0?Warn:Dark);
-        Txt("Hint").Text=Scope+"   /   "+when+"   /   "+UnitsText+"   /   "+ScenarioTitle+(FixedLimit(rows[m],key)?"   ·   Fixed limit":"");
+        Txt("Hint").Text=Scope+"   /   "+when+"   /   "+UnitsText+"   /   "+ShiftLabel(key,m)+"   /   "+ScenarioTitle;
         Txt("Insight").Text=when+"   ·   "+v.Status+"     /     "+year.Count(x=>x.Short>0)+" of 12 months short"+
             (IsH&&v.Sent>0?"    ·    South → North   "+Num(v.Sent):"");
         Txt("Insight").Foreground=Ink(v.Short>0?Warn:Green);
-        Ring(v,when,key);Chart(year,m);
+        Ring(v,when,key);Chart(year,m,key,rows);
         Table(current.Lines,key,m);
     }
     void Ring(PointValue v,string when,int key){
@@ -136,7 +136,53 @@ public partial class Planner {
             BorderThickness=new Thickness(1),Padding=new Thickness(12),MaxWidth=335,Child=body};
     }
     Popup detail;
-    void Chart(PointValue[] year,int m){
+    const string Purple="#6845BA";
+    void ShiftActions(int key,int[][] rows){
+        var panel=Ui<WrapPanel>("ShiftActions");panel.Children.Clear();
+        var open=Enumerable.Range(0,12).Where(m=>!FixedLimit(rows[m],key)).ToArray();
+        if(open.Length==0){
+            panel.Children.Add(Label("Fixed capacity   /   Only one shift limit is available for this line.",13,Muted,true));return;
+        }
+        var caption=Label("Apply to all months",13,Navy,true);
+        caption.Margin=new Thickness(2,0,10,0);panel.Children.Add(caption);
+        foreach(int n in new[]{2,3}){
+            bool all=open.All(m=>shifts[Slot(key,m)]==n);
+            string color=n==2?Ocean:Purple;
+            var button=new Button{Name="AllShift"+n,Content=n+" shifts",MinHeight=32,FontSize=13,Margin=new Thickness(0,0,5,0),
+                Padding=new Thickness(10,3,10,3),Background=Ink(all?color:"White"),Foreground=Ink(all?"White":color),
+                ToolTip="Apply "+n+" shifts to "+resources[key]+" only. Fixed months stay unchanged."};
+            AutomationProperties.SetName(button,"Apply "+n+" shifts to all months for "+resources[key]);
+            button.Click+=delegate{ChangeShift(key,-1,n);};panel.Children.Add(button);
+        }
+        var hint=Label(open.Length==12?"This line only":"This line only   ·   Fixed months skipped",12,Muted);
+        hint.Margin=new Thickness(6,0,0,0);panel.Children.Add(hint);
+    }
+    FrameworkElement MonthSwitch(int key,int month,int[] row){
+        bool locked=FixedLimit(row,key);
+        int count=shifts[Slot(key,month)],next=5-count;
+        var slot=new Grid{Height=32,MaxWidth=58,Margin=new Thickness(3,0,3,6),VerticalAlignment=VerticalAlignment.Bottom};
+        if(locked){
+            var text=Label("Fixed",11,Muted,true);text.TextAlignment=TextAlignment.Center;
+            slot.Children.Add(new Border{Background=Ink("#E9EEF4"),CornerRadius=new CornerRadius(7),Child=text,ToolTip="Single capacity limit"});
+        }else{
+            string action=months[month]+"  ·  "+resources[key]+"  ·  "+count+" shifts. Switch to "+next+" shifts";
+            var button=new Button{Name="MonthShift"+month,Content=count+"S",Padding=new Thickness(0),MinHeight=30,FontSize=13,
+                Background=Ink(count==2?Ocean:Purple),Foreground=Ink("White"),ToolTip=action};
+            AutomationProperties.SetName(button,action);
+            button.Click+=delegate{
+                bool keyboard=button.IsKeyboardFocused;
+                ChangeShift(key,month,next);
+                if(keyboard){
+                    var replacement=Ui<Grid>("Plot").Children.OfType<Grid>().SelectMany(g=>g.Children.OfType<Button>()).FirstOrDefault(b=>b.Name==button.Name);
+                    if(replacement!=null)replacement.Focus();
+                }
+            };
+            slot.Children.Add(button);
+        }
+        return slot;
+    }
+    void Chart(PointValue[] year,int m,int key,int[][] rows){
+        ShiftActions(key,rows);
         if(detail!=null)detail.IsOpen=false;
         Legend(year);
         var plot=Ui<Grid>("Plot");plot.Children.Clear();plot.ColumnDefinitions.Clear();plot.RowDefinitions.Clear();
@@ -146,7 +192,7 @@ public partial class Planner {
         decimal top=unit*4;
         double w=Ui<StackPanel>("Page").ActualWidth;
         int columns=w<470?3:w<750?6:12;
-        double h=columns==12?238:154;
+        double h=columns==12?218:154;
         const double head=27;
         for(int row=0;row<12/columns;row++)plot.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
         plot.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(Math.Max(42,Num(top).Length*7+9))});
@@ -180,9 +226,9 @@ public partial class Planner {
             body.Children.Add(g);
             var month=Label(months[i].Substring(0,3),14,i==m?Ocean:Navy,i==m);month.TextAlignment=TextAlignment.Center;
             month.Margin=new Thickness(0,8,0,5);body.Children.Add(month);
-            string info=DetailsText(v,months[i]);
+            string info=DetailsText(v,months[i])+"\n"+ShiftLabel(key,i);
             string title=months[i]+" · "+(v.Short>0?"Shortfall":v.Spare>0?"Surplus":"At capacity");
-            string summary=Scope+" · "+ShiftCount+" shifts\nDemand "+Num(v.Need)+"   ·   Capacity "+Num(v.Cap)+
+            string summary=Scope+" · "+ShiftLabel(key,i)+"\nDemand "+Num(v.Need)+"   ·   Capacity "+Num(v.Cap)+
                 "\nCovered "+Num(v.Cover)+"   ·   "+v.Status+"\nUtilization "+v.Util+
                 (v.Sent>0?"\nAutomatic transfer · South → North "+Num(v.Sent):"");
             var b=new Button{Content=body,ToolTip=new ToolTip{Content=ChartTip(title,summary,tone),Padding=new Thickness(0),BorderThickness=new Thickness(0)},
@@ -198,7 +244,10 @@ public partial class Planner {
                 detail=new Popup{PlacementTarget=target,Placement=PlacementMode.Top,StaysOpen=false,AllowsTransparency=true,Child=ChartTip(title,summary,tone)};
                 detail.IsOpen=true;
             };
+            b.Margin=new Thickness(0,0,0,38);
             Grid.SetColumn(b,i%columns+1);Grid.SetRow(b,i/columns);plot.Children.Add(b);
+            var switcher=MonthSwitch(key,i,rows[i]);
+            Grid.SetColumn(switcher,i%columns+1);Grid.SetRow(switcher,i/columns);plot.Children.Add(switcher);
         }
         // A common limit is a single horizontal rule. Never interpolate different monthly limits.
         for(int i=0;i<12;){

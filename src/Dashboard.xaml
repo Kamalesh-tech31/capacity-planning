@@ -216,7 +216,10 @@
          </StackPanel>
         </WrapPanel>
         <WrapPanel x:Name="Legend" Margin="0,14,0,8"/>
-        <Grid x:Name="Plot" Margin="0,6,0,10"/>
+        <Grid x:Name="Plot" Margin="0,6,0,8"/>
+        <Border Background="#F1F5FB" CornerRadius="8" Padding="10,6" Margin="0,0,0,10">
+         <WrapPanel x:Name="ShiftActions"/>
+        </Border>
         <TextBlock x:Name="Insight" FontWeight="SemiBold" FontSize="14"/>
        </StackPanel>
       </Border>

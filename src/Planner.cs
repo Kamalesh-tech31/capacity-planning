@@ -174,7 +174,7 @@ public partial class Planner : Window {
         try{x=ParseRow(edits[period.SelectedIndex]);}
         catch(Exception ex){Section(results,"CHECK INPUT");results.Children.Add(Label(ex.Message,15,Warn));return;}
         var raw=x;
-        var plan=Plan(raw);x=Adjusted(raw);
+        var plan=Plan(raw,period.SelectedIndex);x=Adjusted(raw);
         if(tab!=2&&invalid<0){
             Section(results,"Selected scope");
             var scoped=At(raw,plan,resourceBox.SelectedIndex);
@@ -239,7 +239,7 @@ public partial class Planner : Window {
         int total=0,cap=0,shortage=0;
         for(int m=0;m<12;m++){
             if(invalid>=0)return;
-            var line=Plan(ParseRow(edits[m])).Lines[0];
+            var line=Plan(ParseRow(edits[m]),m).Lines[0];
             int d=(int)line.demand,c=(int)line.capacity;
             total+=d;cap+=c;shortage+=Math.Max(0,d-c);
         }
@@ -329,7 +329,7 @@ public partial class Planner : Window {
         if(p.Ui<StackPanel>("Summary").Visibility!=Visibility.Collapsed)throw new Exception("Stale summary");
         p.Navigate(1);p.Reset(11);p.ShowMonth();p.Navigate(0);
         if(p.sample[0][2]!=0 || p.sample[7][4]!=1600 || p.sample[11][4]!=2150 || p.sample[11][13]!=1600)throw new Exception("Fake data mismatch");
-        p.Reset(11);p.ShowMonth();p.SetScenario(3,0);p.RefreshView();
+        p.Reset(11);p.ShowMonth();p.SetGrowth(0);p.RefreshView();
         if(p.inputs[4].Text!="2150" || !p.results.Children.OfType<Grid>().Any(g=>g.Children.OfType<TextBlock>().Any(t=>t.Text=="-550")))throw new Exception("Sample preview failed");
         if(!p.results.Children.OfType<Grid>().Any(g=>g.Children.OfType<TextBlock>().Any(t=>t.Text=="2,028")))throw new Exception("Shift multiplier failed");
         return "Passed monthly shifts, PNR-first transfers, conservation, coverage buttons, XLS, all months, H priority, external totals, A equivalents, edits and validation.";
