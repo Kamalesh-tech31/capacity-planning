@@ -10,7 +10,7 @@ using System.Windows.Shapes;
 
 public partial class Planner {
     static readonly string[] navIds={"Overview","Inputs","Details","Annual","History","RulesNav"};
-    static readonly string[] navTitles={"Overview","What-if Analysis","Breakdown","Annual Heatmap","Revision History","Logic & Rules"};
+    static readonly string[] navTitles={"Overview","What-if Analysis","Breakdown","Heatmap","Revision History","Logic & Rules"};
     static readonly string[] pages={"Summary","Editor","Report","Year","Log","Rules"};
     static readonly string[] glyphs={
         "M2,2 H9 V9 H2 Z M13,2 H20 V9 H13 Z M2,13 H9 V20 H2 Z M13,13 H20 V20 H13 Z",
@@ -158,10 +158,10 @@ public partial class Planner {
         }
         var month=(FrameworkElement)period.Parent;
         var filters=Ui<WrapPanel>("Filters");
-        var host=tab==1?dock:filters;
-        if(month.Parent!=host){((Panel)month.Parent).Children.Remove(month);host.Children.Insert(0,month);}
+        var host=tab==1?Ui<WrapPanel>("MonthDock"):filters;
+        if(month.Parent!=host){((Panel)month.Parent).Children.Remove(month);host.Children.Insert(tab==1?0:1,month);}
         month.Visibility=AnnualView?Visibility.Collapsed:Visibility.Visible;
-        if(host==dock)month.Width=132;
+        if(tab==1)month.Width=132;
         Ui<WrapPanel>("TrialActions").Visibility=tab==1?Visibility.Visible:Visibility.Collapsed;
         panel.Visibility=tab>=4||source==null?Visibility.Collapsed:Visibility.Visible;
         ArrangeFilters();
@@ -175,7 +175,7 @@ public partial class Planner {
         double w=Ui<StackPanel>("Page").ActualWidth;
         var filters=Ui<WrapPanel>("Filters");
         ((FrameworkElement)period.Parent).Visibility=AnnualView?Visibility.Collapsed:Visibility.Visible;
-        double[] widths={143,134,168,240};
+        double[] widths={115,135,100,140,115,115};
         int i=0;
         foreach(FrameworkElement item in filters.Children){
             double span=w>=600?widths[i]:w>=342?Math.Floor(w/2)-11:Math.Max(130,w-12);
@@ -189,7 +189,7 @@ public partial class Planner {
         viewBox.SelectedIndex=0;
         period.SelectedIndex=month;
         var selector=resourceBox;
-        selector.SelectedIndex=line;
+        SyncLine(line);
         Navigate(0);lineBox.Focus();
     }
     void SummaryRow(StackPanel panel,string[] names,int[] counts,int[] icons){
@@ -203,11 +203,11 @@ public partial class Planner {
     }
     void Heatmap(MonthPlan[] plans){
         var panel=Ui<StackPanel>("Heat");panel.Children.Clear();
-        int risks=plans.Count(plan=>plan.Lines.Any(v=>v.Gap<0));
-        SummaryRow(panel,new[]{"Resources tracked","Months with shortages","Months without line shortages"},
-            new[]{resources.Length,risks,12-risks},new[]{3,7,8});
+        int risks=plans.Count(plan=>plan.Lines.Any(v=>v.Gap<0)||At(ParseRow(edits[plan.Month]),plan,14).Short>0);
+        SummaryRow(panel,new[]{"Resources tracked","Months with shortfalls","Months without known shortfalls"},
+            new[]{resources.Length+1,risks,12-risks},new[]{3,7,8});
         panel.Children.Add(Label("Monthly capacity by resource",20,Dark,true));
-        panel.Children.Add(Label("Select a month to inspect the line. Green cells meet demand. Red cells show a shortage. BOF uses supply references.",14,Muted));
+        panel.Children.Add(Label("Demand in units · A assembly in A6 slots. Green = surplus / balanced. Yellow = 0–10% shortfall. Red = >10% shortfall. Grey = unavailable.",14,Muted));
         for(int start=0;start<12;start+=heatColumns){
             var grid=new Grid{Margin=new Thickness(0,12,0,10)};
             grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(heatColumns<=3?112:175)});
@@ -217,17 +217,19 @@ public partial class Planner {
                 var title=Label(months[start+j].Substring(0,3),14,Muted,true);
                 title.TextAlignment=TextAlignment.Center;Grid.SetColumn(title,j+1);grid.Children.Add(title);
             }
-            for(int r=0;r<resources.Length;r++){
+            for(int r=0;r<=resources.Length;r++){
                 int line=r;
                 grid.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
-                var label=Label(resources[r],14,Dark,true);Grid.SetRow(label,r+1);grid.Children.Add(label);
+                var label=Label(LineTitle(r),14,Dark,true);Grid.SetRow(label,r+1);grid.Children.Add(label);
                 for(int j=0;j<heatColumns;j++){
                     int m=start+j;
-                    Load v=plans[m].Lines[r];
-                    string text=resources[r]+", "+months[m]+", load "+Num(v.demand)+", capacity "+Num(v.capacity)+", "+v.Status;
-                    string display=v.capacity==0?(v.demand==0?"Idle":"Shortage"):v.Gap==0?"Full":v.Use;
-                    var tile=new Button{ToolTip=text,Content=Label(display,12,v.Gap<0?Warn:Green,true),
-                        Background=Ink(v.Gap<0?"#FFE3E6":v.Gap==0?"#C9EBD8":Pale),Padding=new Thickness(1),Margin=new Thickness(2)};
+                    var v=At(ParseRow(edits[m]),plans[m],r);
+                    decimal gap=v.Cap+v.Support-v.Need;
+                    string text=LineTitle(r)+"   ·   "+months[m]+"\nService Demand "+Num(v.Need)+(v.Cap<0?"\nCapacity unavailable":
+                        "\nCapacity "+Num(v.Cap)+"   "+ShiftLabel(r,m)+"\nUtilization "+v.Util+"\nBefore IUT · "+Balance(v.Cap-v.Need)+"\n"+plans[m].Direction(r)+"\nNet · "+Balance(gap));
+                    string display=Num(v.Need);
+                    var tile=new Button{ToolTip=text,Content=new Viewbox{StretchDirection=StretchDirection.DownOnly,Child=Label(display,13,Tone(gap,v.Cap),true)},
+                        Background=Ink(Shade(gap,v.Cap)),Padding=new Thickness(1),Margin=new Thickness(2)};
                     if(tab==3&&line==ruleLine&&m==ruleMonth)ruleCell=tile;
                     AutomationProperties.SetName(tile,text);
                     tile.Click+=delegate{OpenLine(line,m);};

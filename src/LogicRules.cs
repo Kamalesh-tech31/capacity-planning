@@ -20,14 +20,14 @@ public partial class Planner {
         new Rule("CAPACITY","Capacity and shifts","Use the selected monthly limit. A single available limit stays fixed. H1 and Ennore share a schedule but resolve limits independently."),
         new Rule("SERVICED","Serviced demand","Local demand met within the effective limit. Exports are excluded from local service."),
         new Rule("UTILIZATION","Utilization","Local demand divided by installed capacity can exceed 100%. A zero limit gives no ratio."),
-        new Rule("SURPLUS","Surplus","Unused capacity after dispatch. Group totals sum each line’s surplus separately from shortages."),
-        new Rule("SHORTAGE","Shortage","Local demand left unmet after dispatch. Surplus on unrelated lines cannot cancel a shortage."),
+        new Rule("SURPLUS","Surplus","Unused capacity after dispatch. Group totals sum each line’s surplus separately from shortfalls."),
+        new Rule("SHORTAGE","Shortfall","Local demand left unmet after dispatch. Surplus on unrelated lines cannot cancel a shortfall."),
         new Rule("MAPPING","Demand mapping","Check April to March and whole units. FY27 presentations reconcile monthly summaries and annual totals. SPD engines and blocks are references only."),
         new Rule("ROUTING","Engine routing","PSB A6 joins Auto. PSB P15 and all ZD30 join LCV. Only H2, H4 and H6 use shared PSB assembly. Count each source once."),
         new Rule("REGIONS","Regional allocation","H North takes half rounded up cumulatively in H4, H6 2V, H6 4V order. A4 and pooled A6 each use floor((3 × quantity + 2) / 5) for North. South takes each remainder."),
-        new Rule("H_TRANSFER","Automatic transfers","PNR serves North first. H1 and Ennore serve South before sending any surplus to North. There is no reverse flow."),
+        new Rule("H_TRANSFER","IUTs","H-Series and A-Series serve local demand first. Either region can supply the other. A4 uses the supplying plant’s factor. Annual IUT sums monthly shipments."),
         new Rule("A_SLOTS","Assembly conversion","Each A6 requires one slot. Round A4 × 100 / 124 up in North and A4 × 100 / 142 up in South."),
-        new Rule("SUPPLY","Machining and BOF","Machining and outside supply are separate checks. Their shortages do not reduce assembly automatically. Unknown H2 supply is excluded from known gaps."),
+        new Rule("SUPPLY","Machining and BOF","Machining and outside supply are separate checks. Their shortfalls do not reduce assembly automatically. Unknown H2 supply is excluded from known gaps."),
         new Rule("COVERAGE","Demand coverage","Serviced demand divided by local demand. Zero demand gives no ratio."),
         new Rule("ASSIGNED","Assigned load","Work sent out reduces the local assignment. Incoming work increases the producing site’s load.")
     };
@@ -178,19 +178,19 @@ public partial class Planner {
             if(source==null)body.Children.Add(Label(savedCapacity==null?"Import capacity first, then demand to see calculations.":"Import demand to see calculations.",16,Ocean,true));
             else RuleLink(body,"Correct inputs for "+months[invalid],CorrectInput);
             body.Children.Add(Label("Used in",17,Navy,true));
-            body.Children.Add(Label(id==6?"Import review and What-if demand totals":"Overview, Breakdown, What-if Analysis and Annual Heatmap",14,Muted));
+            body.Children.Add(Label(id==6?"Import review and What-if demand totals":"Overview, Breakdown, What-if Analysis and Heatmap",14,Muted));
             body.Children.Add(Label(String.Join("   ·   ",Enumerable.Range(0,15).Where(line=>Applies(id,line)).Select(LineTitle)),14,Navy));
             return;
         }
-        var raw=ParseRow(edits[m]);var x=Adjusted(raw);var p=Plan(raw,m);
+        var raw=ParseRow(edits[m]);var x=Adjusted(raw,m);var p=Plan(raw,m);
         var v=At(raw,p,k);
         bool h=k==3||k==4,a=k==5||k==6,unknown=v.Cap<0;
         string unit=a?"A6-equivalent slots":"engines";
-        string shift=k==14?(unknown?"Unknown limit":"Fixed limit"):ShiftLabel(k,m);
+        string shift=k==14?(unknown?"Unknown limit":""):ShiftLabel(k,m);
         string coverage=unknown?"—":CoverageText(v);
         string assigned=Num(k==14?v.Need:p.Lines[k].demand);
         string total=Num(AutoTotal(x)+Lcv(x)+Psb(x));
-        string[] answers={Num(v.Original),Quantity(v.Cap),Num(v.Cover),v.Util,Num(v.Surplus),Num(v.Short),total,total,Num(v.Need),Num(p.Transfer),Num(v.Need),Num(v.Need),coverage,assigned};
+        string[] answers={Num(v.Original),Quantity(v.Cap),Num(v.Cover),v.Util,Num(v.Surplus),Num(v.Short),total,total,Num(v.Need),Num(Math.Abs(p.Flow(k))),Num(v.Need),Num(v.Need),coverage,assigned};
         string answer=unknown&&(id>=1&&id<=5||id==12)?"Unknown":answers[id];
         string resultUnit=id==3||id==12||answer=="Unknown"?"":id==6||id==7?" planned engines":id==9?" engines sent":id==8||id==10||id==11?" "+unit+" required":" "+unit;
         header.Children.Add(Label(answer+resultUnit,25,"White",true));
@@ -204,9 +204,9 @@ public partial class Planner {
         if(loadedVersion!=RuleVersion)body.Children.Add(Label("Recalculated with "+RuleVersion+". Saved rule version "+(loadedVersion??"unavailable")+".",14,Warn,true));
         var flow=new WrapPanel{Margin=new Thickness(4,7,0,7)};
         body.Children.Add(flow);
-        foreach(string item in new[]{"Demand  "+Num(v.Need),"Installed  "+(unknown?"Unknown":Num(v.Cap)),h?(k==3?"Received  ":"Sent  ")+Num(p.Transfer):null,unknown?"Shortage unknown":"Serviced  "+Num(v.Cover)})
+        foreach(string item in new[]{"Demand  "+Num(v.Need),"Installed  "+(unknown?"Unknown":Num(v.Cap)),h||a?p.Direction(k):null,unknown?"Shortfall unknown":"Serviced  "+Num(v.Cover)})
             if(item!=null)flow.Children.Add(Tile(Label(item,13,Navy,true),"#E2EEFC",8));
-        if(unknown)body.Children.Add(Label("H2 supply is unknown. No shortage or service level can be inferred.",14,Warn,true));
+        if(unknown)body.Children.Add(Label("H2 supply is unknown. No shortfall or service level can be inferred.",14,Warn,true));
         else if(v.Cap==0)body.Children.Add(Label("Zero installed capacity. Utilization is undefined.",14,Warn,true));
         if(v.Need==0)body.Children.Add(Label("Zero demand. Coverage is undefined.",14,Muted));
         var table=new StackPanel();body.Children.Add(table);
@@ -236,7 +236,7 @@ public partial class Planner {
             step("FY with SPD",Num(auto+lcv+psb)+" + "+Num(spd),Num(auto+lcv+psb+spd),"Excludes blocks");
         }
         if(id==0||growth!=0)step("Original demand",RouteText(k,raw,growth==0?p:new MonthPlan(raw,true,orders,shifts,m)),Num(v.Original),"Before growth");
-        if(growth!=0)step("Growth","Round each eligible field to whole engines, ties away from zero. Exclude SPD.", "+"+growth+"%","What-if");
+        if(growth!=0)step("Growth","Round each eligible field to whole engines, ties away from zero. Exclude SPD.", Signed(growth)+"%","What-if");
         if(h){
             int cumulative=0;
             for(int j=0;j<3;j++){
@@ -263,25 +263,21 @@ public partial class Planner {
             int line=inputLines[l.Three];
             decimal limit=l.Three==33?p.H1:l.Three==34?p.Ennore:line==14?raw[29]:p.Lines[line].capacity;
             step(l.Name,l.Two<0?"Supplier limit":"2S  "+Quantity(raw[l.Two])+"    /    3S  "+Quantity(raw[l.Three]),Quantity(limit),
-                l.Two<0||raw[l.Two]<0||raw[l.Three]<0?limit<0?"Unknown":"Fixed":ShiftLabel(line,m));
+                l.Two<0||raw[l.Two]<0||raw[l.Three]<0?limit<0?"Unknown":ShiftLabel(line,m):ShiftLabel(line,m));
         }
         string need=Num(v.Need),cap=Quantity(v.Cap),effective=cap;
-        if(h){
-            int south=p.H1+p.Ennore,surplus=south-p.SouthBuilt.Sum(),gap=p.NorthShort+p.Transfer;
-            string sent=Num(p.Transfer);
-            step("North gap","max(0, "+Num(p.North.Sum())+" − "+Num(p.Pnr)+")",Num(gap),"Before supply");
-            step("South capacity",SumText(new[]{p.H1,p.Ennore}),Num(south),"H1 + Ennore");
-            step("South surplus","max(0, "+Num(south)+" − "+Num(p.South.Sum())+")",Num(surplus),"Before supply");
-            step("South shortage",Num(p.South.Sum())+" − "+Num(p.SouthBuilt.Sum()),Num(p.South.Sum()-p.SouthBuilt.Sum()),"Local first");
-            step("South → North","min("+Num(gap)+", "+Num(surplus)+")",sent,"Automatic");
-            step("Assigned load",need+(k==3?" − ":" + ")+sent,assigned,"Heatmap");
-            effective+=k==3?" + "+sent:" − "+sent;
-            body.Children.Add(Label("Dispatch order   "+String.Join(" → ",orders.Auto.Select(i=>fields[i]))+". Overview uses local demand. The heatmap and line table use assigned load.",14,Muted));
+        if(h||a){
+            string signed=Signed(v.Support);
+            step("Regional balance",cap+" − "+need,Balance(v.Cap-v.Need),"Before IUT");
+            step(p.Direction(k),"Local demand first · supplier surplus limited by unmet demand",signed,unit);
+            if(a)step("Transferred engines","A4 × "+Num(Math.Abs(p.A4Flow))+" + A6 × "+Num(Math.Abs(p.A6Flow)),Num(v.Sent),p.Flow(k)>0?"Ennore · 1.42":"PNR · 1.24");
+            step("Assigned load",need+" − ("+signed+")",assigned,"Production");
+            effective+=" + ("+signed+")";
         }
-        if(!h&&id==13)step("Assigned load",need,assigned,"Line demand");
+        if(!h&&!a&&id==13)step("Assigned load",need,assigned,"Line demand");
         if(!unknown){
             step("Serviced demand","min("+need+", "+effective+")",Num(v.Cover),"Local service");
-            step("Shortage","max(0, "+need+" − ("+effective+"))",Num(v.Short),"Unmet demand");
+            step("Shortfall","max(0, "+need+" − ("+effective+"))",Num(v.Short),"Unmet demand");
             step("Surplus","max(0, "+effective+" − "+need+")",Num(v.Surplus),"Unused limit");
             step("Utilization",need+" / "+cap+" × 100",v.Util,"Installed limit");
             step("Coverage",Num(v.Cover)+" / "+need+" × 100",coverage,"Local demand");
@@ -290,8 +286,8 @@ public partial class Planner {
             if(advice.Other!=null){
                 var other=advice.Other;
                 string support=other.Support==0?"":(other.Support>0?" + ":" − ")+Num(Math.Abs(other.Support));
-                step(advice.OtherShift+"S shortage","max(0, "+need+" − ("+Num(other.Cap)+support+"))",Num(other.Short),"Alternative shift");
-                if(k==4)step("North shortage at South "+advice.OtherShift+"S","max(0, "+Num(p.North.Sum())+" − "+Num(p.Pnr)+" − "+Num(advice.OtherTransfer)+")",Num(p.NorthShort+advice.NorthImpact),"After transfer");
+                step(advice.OtherShift+"S shortfall","max(0, "+need+" − ("+Num(other.Cap)+support+"))",Num(other.Short),"Alternative shift");
+                if(k==4)step("North shortfall at South "+advice.OtherShift+"S","max(0, "+Num(p.North.Sum())+" − "+Num(p.Pnr)+" − "+Num(advice.OtherTransfer)+")",Num(p.NorthShort+advice.NorthImpact),"After transfer");
             }
         }
         body.Children.Add(Label("Related line views",17,Navy,true));
@@ -304,7 +300,7 @@ public partial class Planner {
             Viewport.UpdateLayout();if(rowButtons[k]!=null)rowButtons[k].Focus();
         });
         RuleLink(links,"What-if comparison",delegate{period.SelectedIndex=m;Navigate(1);Ui<ComboBox>("ImpactLine").SelectedIndex=k;Ui<ComboBox>("ImpactLine").Focus();});
-        if(k!=14)RuleLink(links,"Annual Heatmap",delegate{period.SelectedIndex=m;resourceBox.SelectedIndex=k;Navigate(3);if(ruleCell!=null)ruleCell.Focus();});
+        if(k!=14)RuleLink(links,"Heatmap",delegate{period.SelectedIndex=m;resourceBox.SelectedIndex=k;Navigate(3);if(ruleCell!=null)ruleCell.Focus();});
         ShowEvidence(raw,x,relevant);
     }
     void CorrectInput(){
@@ -319,7 +315,7 @@ public partial class Planner {
         SelectEditor(i==27||i==28?3:demandFields.Contains(i)?0:line==14||line==11||line==12?3:groupKeys[4].Contains(line)?2:1);
         inputs[i].Focus();
     }
-    const string RuleVersion="FY27.3",NoReference="Source reference unavailable for this revision.";
+    const string RuleVersion="FY27.4",NoReference="Source reference unavailable for this revision.";
     string loadedVersion=RuleVersion,baselineVersion=RuleVersion;
     XElement baseEvidence=new XElement("evidence"),scenarioEvidence;
     XElement ActiveEvidence {get{return scenarioEvidence??baseEvidence;}}
@@ -411,7 +407,7 @@ public partial class Planner {
                 panel.Children.Add(Label(path,14,Muted));
             }else panel.Children.Add(Label(NoReference,14,Muted));
             if(demand&&growth!=0&&i!=27&&i!=28)
-                panel.Children.Add(Label(Num(raw[i])+" × "+(1+growth/100)+" → "+Num(x[i])+" after rounding",14,Ocean));
+                panel.Children.Add(Label(Num(Math.Abs(overrides[ruleMonth,i]??raw[i]))+" × "+(growth== -100&&overrides[ruleMonth,i]<0?1:1+growth/100)+" → "+Num(x[i])+" after rounding",14,Ocean));
             details.Children.Add(new Expander{Header=Label(FieldTitle(i)+"   ·   "+Quantity(x[i])+"   /   "+group,14,Navy,true),Content=panel,Padding=new Thickness(5)});
         }
     }

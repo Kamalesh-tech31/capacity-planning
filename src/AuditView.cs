@@ -10,24 +10,24 @@ using System.Windows.Media;
 public partial class Planner {
     static readonly Dictionary<string,string> locations=new Dictionary<string,string>{
         {"original","Overview / Original demand"},{"capacity","Overview / Capacity"},{"service","Overview / Serviced demand"},
-        {"util","Overview / Utilization"},{"surplus","Overview / Surplus"},{"short","Overview / Shortage"},
+        {"util","Overview / Utilization"},{"surplus","Overview / Surplus"},{"short","Overview / Shortfall"},
         {"plot","Overview / Monthly chart and tooltip"},{"shift","Overview / Month shift control"},
-        {"strip","Overview / North monthly shortage strip"},{"ring","Overview / Demand coverage ring"},
+        {"strip","Overview / North monthly shortfall strip"},{"ring","Overview / Demand coverage ring"},
         {"lines","Overview / All lines · assigned load"},{"balance","Overview / H assembly balance"},
-        {"transfer","Overview / IUT"},{"insight","Overview / Months with shortages"},
+        {"transfer","Overview / IUT"},{"insight","Overview / Months with shortfalls"},
         {"demand","Overview / Monthly demand bar"},{"growth","Overview / Demand increase"},
         {"field","What-if / Monthly inputs"},{"total","What-if / All engines"},{"trialDemand","What-if / Line demand"},
-        {"trialCap","What-if / Line capacity"},{"trialGap","What-if / Net gap"},{"trialTransfer","What-if / Automatic transfer"},
+        {"trialCap","What-if / Line capacity"},{"trialGap","What-if / Net gap"},{"trialTransfer","What-if / IUT"},
         {"table","Breakdown / Line table"},{"bars","Breakdown / Load by line"},{"details","Breakdown / Monthly calculation details"},
         {"group","Breakdown / Group metrics"},{"focus","Breakdown / Focus cards"},{"insights","Breakdown / Key insights"},
-        {"heat","Annual Heatmap / Resource × month"},{"heatSummary","Annual Heatmap / Summary"},
+        {"heat","Heatmap / Resource × month"},{"heatSummary","Heatmap / Summary"},
         {"annualView","Overview / Annual view"},{"advice","Overview / Capacity analysis outcome"},{"trialAdvice","What-if / Capacity analysis outcome"},{"reportAdvice","Breakdown / Capacity analysis outcome"},
         {"history","Revision History / Import totals"},{"revisions","Revision History / Saved scenario details"},
         {"import","Import review / Source check"},{"preview","Import review / Monthly totals"},
         {"mix","Import review / Demand overview"},{"capreview","Import review / Capacity limits"},
         {"trace","Logic & Rules / Calculation trace"}
     };
-    static readonly string[] categories={"IMP · Imports","DEM · Demand","GRW · Growth","RTE · Routing","REG · Allocation","CAP · Limits and shifts","HAS · H assembly","TRF · Transfers","AAS · A assembly","LCV · LCV assembly","PSB · PSB assembly","MCH · Machining","BOF · Outside supply","KPI · Overview metrics","COV · Coverage","ASN · Assigned work","BRK · Breakdown","ANN · Annual totals","HTM · Heatmap","WIF · What-if","REV · Revisions","VAL · Reconciliation","INF · Capacity advice"};
+    static readonly string[] categories={"IMP · Imports","DEM · Demand","GRW · Growth","RTE · Routing","REG · Allocation","CAP · Limits and shifts","HAS · H assembly","TRF · Transfers","AAS · A assembly","LCV · LCV assembly","PSB · PSB assembly","MCH · Machining","BOF · BOF","KPI · Overview metrics","COV · Coverage","ASN · Assigned work","BRK · Breakdown","ANN · Annual totals","HTM · Heatmap","WIF · What-if","REV · Revisions","VAL · Reconciliation","INF · Capacity advice"};
     static readonly string[] metricTargets={"original","capacity","service","util","surplus","short"};
     static string Usage(Formula f){return String.Join("   •   ",f.Uses.Select(u=>locations[u]));}
     static string FormulaFor(int i,int k){
@@ -252,7 +252,7 @@ public partial class Planner {
     }
     static bool AppliesAt(string key,int line){
         if(key=="strip")return line==3;
-        if(new[]{"transfer","balance","trialTransfer"}.Contains(key))return line==3||line==4;
+        if(new[]{"transfer","balance","trialTransfer"}.Contains(key))return line>=3&&line<=6;
         if(line==14&&(key=="annualView"||key=="advice"||key=="heat"||key=="shift"||key=="plot"||key=="ring"||key=="insight"||metricTargets.Contains(key)))return false;
         return true;
     }
@@ -314,9 +314,7 @@ public partial class Planner {
             else if(key=="plot"||key=="demand"||key=="shift")target=Ui<Grid>("Plot").Children.OfType<FrameworkElement>().FirstOrDefault(t=>Equals(t.Tag,key=="shift"?"shift"+m:"month"+m))??Ui<Grid>("Plot");
             else if(key=="strip")target=(FrameworkElement)Ui<UniformGrid>("Coverage").Children[m];
             else if(key=="transfer"||key=="balance"){
-                string id=result==null?"":result.Rule.Id;
-                int pos=key=="transfer"?2:id=="HAS02"?0:id=="HAS03"?1:id=="TRF03"?3:-1;
-                target=pos<0?Ui<FrameworkElement>("TransferCard"):(FrameworkElement)overviewBalance.Children[pos];
+                target=Ui<FrameworkElement>(k==3||k==4?"TransferCard":"LineCard");
             }
             else if(key=="growth")target=growthBox;
             else target=Ui<FrameworkElement>(key=="ring"?"RingCard":key=="insight"?"Insight":"TransferCard");

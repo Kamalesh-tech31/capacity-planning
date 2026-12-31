@@ -203,6 +203,7 @@
      </WrapPanel>
     </WrapPanel>
     <StackPanel x:Name="Summary">
+     <WrapPanel x:Name="ScopeList" Margin="0,0,0,9"/>
      <UniformGrid x:Name="Metrics" Columns="6" Margin="-4,0,-4,12"/>
      <Grid x:Name="Charts">
       <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -245,7 +246,7 @@
      <Border Style="{StaticResource Sheet}">
       <StackPanel>
        <WrapPanel><TextBlock x:Name="TableTitle" FontSize="20" FontWeight="SemiBold" Margin="0,0,32,0"/>
-        <CheckBox x:Name="Filter" Content="Shortages only"/>
+        <CheckBox x:Name="Filter" Content="Shortfalls only"/>
        </WrapPanel>
        <StackPanel x:Name="Lines"/>
       </StackPanel>
@@ -257,10 +258,12 @@
      </Border>
     </StackPanel>
     <StackPanel x:Name="Editor" Visibility="Collapsed">
-     <TextBlock x:Name="TrialScope" FontSize="14" FontWeight="SemiBold" Foreground="#054D95" Margin="0,2,0,4"/>
      <UniformGrid x:Name="TrialMetrics" Columns="4" Margin="-4,0,-4,11"/>
-     <Border x:Name="TrialAdvice"/>
-     <UniformGrid x:Name="InputTabs" Columns="4" Margin="-2,0,-2,12"/>
+     <DockPanel>
+      <WrapPanel x:Name="MonthDock" DockPanel.Dock="Right" Margin="10,0,0,0"/>
+      <UniformGrid x:Name="InputTabs" Columns="4" Margin="-2,0,-2,8" VerticalAlignment="Bottom"/>
+     </DockPanel>
+     <TextBlock x:Name="TrialScope" FontSize="14" FontWeight="SemiBold" Foreground="#054D95" Margin="0,2,0,4"/>
      <Grid>
       <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
@@ -282,6 +285,7 @@
        </StackPanel>
       </Border>
      </Grid>
+     <Border x:Name="TrialAdvice"/>
     </StackPanel>
     <StackPanel x:Name="Report" Visibility="Collapsed">
      <UniformGrid x:Name="ReportMetrics" Columns="4" Margin="-5,0,-5,14"/>

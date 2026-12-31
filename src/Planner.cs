@@ -145,7 +145,7 @@ public partial class Planner : Window {
         else for(int m=0;m<12;m++)foreach(int i in capacityFields)source[m][i]=capacity[m][i];
         return source;
     }
-    void Reset(int m) { edits[m]=baseline[m].Select(v=>v<0?"":v.ToString()).ToArray(); }
+    void Reset(int m) { foreach(int i in demandFields)overrides[m,i]=baseOverrides[m,i]; edits[m]=baseline[m].Select(v=>v<0?"":v.ToString()).ToArray(); }
     static int[] Split(int[] x) {
         // Keep the total balanced, giving North the first odd unit in priority order.
         int[] north=new int[3]; int prior=0;
@@ -186,7 +186,7 @@ public partial class Planner : Window {
         try{x=ParseRow(edits[period.SelectedIndex]);}
         catch(Exception ex){Section(results,"CHECK INPUT");results.Children.Add(Label(ex.Message,15,Warn));return;}
         var raw=x;
-        var plan=Plan(raw,period.SelectedIndex);x=Adjusted(raw);
+        var plan=Plan(raw,period.SelectedIndex);x=Adjusted(raw,period.SelectedIndex);
         if(tab!=2&&invalid<0){
             Section(results,"Selected scope");
             var scoped=At(raw,plan,resourceBox.SelectedIndex);
@@ -198,32 +198,34 @@ public partial class Planner : Window {
         Section(results,"MACHINING   /   SHARED DEMAND");
         Row("Resource","Demand","Capacity","Gap",false,true);
         for(int i=0;i<3;i++)Gap(fields[13+i],plan.Lines[i].demand,plan.Lines[i].capacity);
-        if((tab==2?breakTab==1:IsH)&&plan.Transfer>0){
+        if((tab==2?breakTab==1:IsH)&&plan.Flow(3)!=0){
         Section(results,"H ASSEMBLY + TEST     /     50% NORTH, 50% SOUTH");
         results.Children.Add(Label(plan.NorthText,15,plan.NorthShort>0?Warn:Green,true));
         results.Children.Add(Label(plan.SouthText,15,Muted));
         if(plan.SupplyWarning.Length>0)results.Children.Add(Label(plan.SupplyWarning,14,Warn,true));
         Row("North priority","Required","PNR","From South",false,true);
         foreach(int i in orders.Auto)Row(fields[i],Num(plan.North[i]),Num(plan.PnrBuilt[i]),Num(plan.Sent[i]));
-        Row("North result","Required","Covered","Shortage",false,true);
+        Row("North result","Required","Covered","Shortfall",false,true);
         foreach(int i in orders.Auto){
             int covered=plan.PnrBuilt[i]+plan.Sent[i],gap=plan.North[i]-covered;
             Row(fields[i],Num(plan.North[i]),Num(covered),Num(gap),gap>0);
         }
-        Row("South local","Required","Covered","Shortage",false,true);
+        Row("South local","Required","Covered","Shortfall",false,true);
         foreach(int i in orders.Auto){
-            int gap=plan.South[i]-plan.SouthBuilt[i];
-            Row(fields[i],Num(plan.South[i]),Num(plan.SouthBuilt[i]),Num(gap),gap>0);
+            int gap=plan.South[i]-plan.SouthBuilt[i]-plan.ToSouth[i];
+            Row(fields[i],Num(plan.South[i]),Num(plan.SouthBuilt[i]+plan.ToSouth[i]),Num(gap),gap>0);
         }
         }
         Section(results,"A ASSEMBLY     /     WHOLE A6-EQUIVALENT SLOTS");
         Row("Share / factor","Load","Capacity","Gap",false,true);
         Gap("North 60% / 1.24",plan.Lines[5].demand,plan.Lines[5].capacity);
         Gap("South 40% / 1.42",plan.Lines[6].demand,plan.Lines[6].capacity);
+        results.Children.Add(Label(plan.Direction(5),14,Ocean,true));
         foreach(var a in new[]{plan.ANorth,plan.ASouth}){
-            Row(a==plan.ANorth?"North":"South","Required","Covered","Shortage",false,true);
+            Row(a==plan.ANorth?"North":"South","Required","Covered","Shortfall",false,true);
             foreach(int i in orders.A4First?new[]{3,4}:new[]{4,3}){
                 int required=i==3?a.A4:a.A6,covered=i==3?a.Built4:a.Built6;
+                covered+=Math.Max(0,(a==plan.ANorth?1:-1)*(i==3?plan.A4Flow:plan.A6Flow));
                 Row(fields[i],Num(required),Num(covered),Num(required-covered),covered<required);
             }
         }
@@ -232,13 +234,13 @@ public partial class Planner : Window {
         Gap("H1 PSB",Psb(x),plan.Lines[13].capacity);
         if(orders.Psb==null)results.Children.Add(Label("Choose PSB priority in What-if Analysis for engine-level allocation.",15,Warn));
         else{
-            Row("PSB priority","Required","Covered","Shortage",false,true);
+            Row("PSB priority","Required","Covered","Shortfall",false,true);
             foreach(int i in orders.Psb){
                 int gap=x[5+i]-plan.PsbBuilt[i];
                 Row(fields[5+i],Num(x[5+i]),Num(plan.PsbBuilt[i]),Num(gap),gap>0);
             }
         }
-        Section(results,"BOF MACHINING    /    BOUGHT OUTSIDE");
+        Section(results,"BOF    /    BOUGHT OUT FINISHED");
         Row("Supplier","Required","Reference","Gap",false,true);
         if(x[29]<0)Row("H2",Num(x[5]),"Unspecified","—");else Gap("H2",x[5],x[29]);
         Gap("H4",x[0]+x[6],x[22]);Gap("A4",x[3],x[23]);
@@ -248,21 +250,24 @@ public partial class Planner : Window {
         Section(results,"REFERENCE ONLY    /    EXCLUDED FROM CAPACITY");
         results.Children.Add(Label("SPD engines   "+Num(x[27])+"     ·     Cylinder blocks   "+Num(x[28]),15,Muted));
         Section(results,"FY 2026–27     /     A6 MACHINING");
-        int total=0,cap=0,shortage=0;
+        int total=0,cap=0,shortfall=0;
         for(int m=0;m<12;m++){
             if(invalid>=0)return;
             var line=Plan(ParseRow(edits[m]),m).Lines[0];
             int d=(int)line.demand,c=(int)line.capacity;
-            total+=d;cap+=c;shortage+=Math.Max(0,d-c);
+            total+=d;cap+=c;shortfall+=Math.Max(0,d-c);
         }
         Row("SPU","Demand","Capacity","Net gap",false,true);Gap("Full year",total,cap);
-        results.Children.Add(Label("Sum of monthly shortages: "+shortage.ToString("N0")+" engines",14,"#183447",true));
+        results.Children.Add(Label("Sum of monthly shortfalls: "+shortfall.ToString("N0")+" engines",14,"#183447",true));
         Section(results,"PLANNING ASSUMPTIONS");
         results.Children.Add(Label("Assembly assumes available parts. Shift selection uses available line limits. Capacity rounds down and A-equivalent slots round up. Verify machining and purchased supply before scheduling.",13,"#536879"));
     }
     void ShowMonth(){
         loading=true;
-        for(int i=0;i<inputs.Length;i++) inputs[i].Text=edits[period.SelectedIndex][i];
+        int m=period.SelectedIndex;
+        int[] x=null;
+        try{x=Adjusted(ParseRow(edits[m]),m);}catch(InvalidDataException){}
+        for(int i=0;i<inputs.Length;i++) inputs[i].Text=x!=null&&demandFields.Contains(i)?x[i].ToString():edits[m][i];
         loading=false;RefreshView();
     }
     [STAThread] public static void Main(){
@@ -301,7 +306,7 @@ public partial class Planner : Window {
         var b=new MonthPlan(t,true,new Orders{Psb=permutations[5],A4First=false,Auto=permutations[5]});
         if(a.ANorth.Built4!=148||a.ANorth.Built6!=0||b.ANorth.Built6!=120||b.ANorth.Built4!=0||
            a.PsbBuilt[0]!=120||b.PsbBuilt[2]!=120||a.PnrBuilt[0]!=1740||b.PnrBuilt[2]!=1111||
-           !a.SupplyWarning.Contains("H2 BOF shortage"))throw new Exception("Allocation priorities");
+           !a.SupplyWarning.Contains("H2 BOF shortfall"))throw new Exception("Allocation priorities");
         t[8]=-1;t[32]=2456;t[27]=999;t[28]=999;
         if(new MonthPlan(t,false).Pnr!=2456||new MonthPlan(t,true).Pnr!=2456||Lcv(t)+AutoTotal(t)+Psb(t)!=19259)
             throw new Exception("3S only or reference exclusion");
@@ -314,6 +319,8 @@ public partial class Planner : Window {
         var april=new MonthPlan(p.source[0],true);
         var july=new MonthPlan(p.source[3],true);
         if(april.Transfer!=1948||april.NorthShort!=0||april.SouthSpare!=884||july.NorthShort!=541)throw new Exception("H monthly plan mismatch");
+        if(p.processBox.SelectedItem.ToString()!="Machining"||p.familyBox.SelectedIndex!=0||p.shifts.Any(i=>i!=2))throw new Exception("Startup filters");
+        p.OpenLine(3,3);
         p.Ui<System.Windows.Controls.Primitives.UniformGrid>("Coverage").Children.OfType<Button>().First().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         if(p.period.SelectedIndex!=0)throw new Exception("Coverage selection failed");
         var x=p.source[11];
@@ -343,10 +350,23 @@ public partial class Planner : Window {
         if(p.sample[0][2]!=0 || p.sample[7][4]!=1600 || p.sample[11][4]!=2150 || p.sample[11][13]!=1600)throw new Exception("Fake data mismatch");
         p.Reset(11);p.ShowMonth();p.SetGrowth(0);p.RefreshView();
         if(p.inputs[4].Text!="2150" || !p.results.Children.OfType<Grid>().Any(g=>g.Children.OfType<TextBlock>().Any(t=>t.Text=="-550")))throw new Exception("Sample preview failed");
+        p.shifts=Schedule(3);p.RefreshView();
         if(!p.results.Children.OfType<Grid>().Any(g=>g.Children.OfType<TextBlock>().Any(t=>t.Text=="2,028")))throw new Exception("Shift multiplier failed");
         return "Passed monthly shifts, PNR-first transfers, conservation, coverage buttons, XLS, all months, H priority, external totals, A equivalents, edits and validation.";
     }
     static void CheckPlanning(){
+        if(Tier(0,0)!=0||Tier(-10,100)!=1||Tier(-11,100)!=2||Tier(-1,0)!=2||Tier(0,-1)!=3)throw new Exception("Traffic thresholds");
+        var net=PointValue.Sum(new[]{Service(0,120,100,0,0),Service(0,80,100,0,0)});
+        if(net.Short!=0||net.Surplus!=0||net.Cover!=200)throw new Exception("Annual balance");
+        var sampleRow=new int[45];sampleRow[3]=1000;
+        sampleRow[11]=600;sampleRow[12]=200;
+        var reverse=new MonthPlan(sampleRow,true,null,Schedule(2));
+        if(reverse.A4Flow!=-116||reverse.NorthSlots!=-94||reverse.SouthSlots!=82||reverse.Lines[6].Gap!=0)throw new Exception("PNR A4 export");
+        sampleRow[11]=400;sampleRow[12]=400;
+        var forward=new MonthPlan(sampleRow,true,null,Schedule(2));
+        if(forward.A4Flow!=104||forward.SouthSlots!=-74||forward.NorthSlots!=84||forward.Lines[5].Gap!=0)throw new Exception("Ennore A4 export");
+        sampleRow[12]=100;
+        if(new MonthPlan(sampleRow,true,null,Schedule(2)).Flow(5)!=0)throw new Exception("Both short");
         // North and South each need 100. PNR can build 70 after its own shift.
         var x=new int[fields.Length];
         x[0]=120;x[1]=40;x[2]=40;x[8]=50;x[9]=70;x[10]=80;
@@ -360,7 +380,7 @@ public partial class Planner : Window {
         x[8]=100;x[9]=50;x[10]=50;p=new MonthPlan(x,true);
         if(p.Shifts.Count!=0||p.Transfer!=0)throw new Exception("Exact capacity");
         x[8]=200;x[9]=10;x[10]=20;x[33]=14;x[34]=28;p=new MonthPlan(x,true);
-        if(p.Transfer!=0||p.SouthBuilt.Sum()!=42||p.Shifts.Count!=2)throw new Exception("No reverse transfer");
+        if(p.Reverse!=58||p.SouthBuilt.Sum()!=42||p.Shifts.Count!=2)throw new Exception("Reverse transfer");
         x[8]=50;x[9]=45;x[10]=50;x[33]=63;x[34]=70;p=new MonthPlan(x,true);
         if(p.H1!=63||p.Ennore!=50||p.Transfer!=13||p.SouthBuilt.Sum()!=100)throw new Exception("South protection");
         x[3]=1;x[4]=1;x[11]=3;x[12]=8;x[5]=7777;

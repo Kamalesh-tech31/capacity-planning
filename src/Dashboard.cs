@@ -58,7 +58,7 @@ public partial class Planner {
         Btn("Capacity").Click+=delegate{Pick(true);};
         Btn("Save").Click+=delegate{SaveScenario();};
         Btn("Revert").Click+=delegate{ResetTrial();};
-        Btn("ShowTrial").Click+=delegate{int key=Ui<ComboBox>("ImpactLine").SelectedIndex;if(key==14){ChooseGroup(3);Navigate(2);}else OpenLine(key,period.SelectedIndex);};
+        Btn("ShowTrial").Click+=delegate{int key=Ui<ComboBox>("ImpactLine").SelectedIndex;OpenLine(key,period.SelectedIndex);};
         Closing+=delegate(object sender,System.ComponentModel.CancelEventArgs e){
             if(dirty&&!DiscardTrial())e.Cancel=true;
         };
@@ -105,7 +105,7 @@ public partial class Planner {
     static readonly string[] editTitles={"Demand","Assembly","Machining","BOF & SPD"};
     void BuildInputs(){
         var line=Ui<ComboBox>("ImpactLine");
-        line.ItemsSource=resources.Concat(new[]{"H2 bought outside"}).ToArray();
+        line.ItemsSource=resources.Concat(new[]{"H2 BOF"}).ToArray();
         line.SelectedIndex=resourceBox.SelectedIndex;
         line.SelectionChanged+=delegate{if(tab==1)DrawTrial();};
         var tabs=Ui<UniformGrid>("InputTabs");
@@ -117,7 +117,7 @@ public partial class Planner {
             tabs.Children.Add(button);
         }
         var panel=Ui<UniformGrid>("Fields");
-        string[] sections={"Auto","LCV","PSB","H & PSB assembly","A & LCV assembly","3 shifts","2 shifts","Outside supply","SPD · reference only"};
+        string[] sections={"Auto","LCV","PSB","H & PSB assembly","A & LCV assembly","3 shifts","2 shifts","BOF","SPD · reference only"};
         int[][] groups={new[]{0,1,2,3,4},new[]{16,17,26},new[]{5,6,7,24,25,44},new[]{8,32,9,33,10,34,30,31},new[]{11,35,12,36,19,37,21,38},
             new[]{13,14,15,18,20},new[]{39,40,41,42,43},new[]{22,23,29},new[]{27,28}};
         for(int k=0;k<groups.Length;k++){
@@ -135,7 +135,17 @@ public partial class Planner {
                 AutomationProperties.SetName(input,sections[k]+" "+FieldTitle(i));
                 input.TextChanged+=delegate{
                     if(loading)return;
-                    dirty=true;edits[period.SelectedIndex][i]=input.Text;
+                    dirty=true;
+                    int month=period.SelectedIndex;
+                    edits[month][i]=input.Text;
+                    if(demandFields.Contains(i)&&i!=27&&i!=28){
+                        overrides[month,i]=null;
+                        if(Valid(input.Text)&&growth!=0){
+                            decimal exact=int.Parse(input.Text)/(growth== -100?1:1+growth/100);
+                            overrides[month,i]=growth== -100?-exact:exact;
+                            edits[month][i]=Math.Min(9999999,decimal.Round(exact,0,MidpointRounding.AwayFromZero)).ToString();
+                        }
+                    }
                     RefreshView();
                     if(tab==1&&inputLines[i]>=0)line.SelectedIndex=inputLines[i];
                 };
@@ -161,8 +171,8 @@ public partial class Planner {
         }
         LayoutEditor(Ui<StackPanel>("Page").ActualWidth);
         Txt("InputNote").Visibility=id==0?Visibility.Visible:Visibility.Collapsed;
-        Txt("EditTitle").Text=new[]{"Monthly demand","Assembly limits","Machining limits","Outside supply and references"}[id];
-        Txt("EditHelp").Text=new[]{"Edit base units for this month. Demand growth applies to all months.","2S and 3S are shift limits. Leave an unavailable shift blank.","Enter whole units. Leave an unavailable shift blank.","Leave unknown H2 supply blank. SPD values are excluded from capacity."}[id];
+        Txt("EditTitle").Text=new[]{"Monthly demand","Assembly limits","Machining limits","BOF and references"}[id];
+        Txt("EditHelp").Text=new[]{"Edit adjusted units for this month. Demand growth applies to all months.","2S and 3S are shift limits. Leave an unavailable shift blank.","Enter whole units. Leave an unavailable shift blank.","Leave unknown H2 supply blank. SPD values are excluded from capacity."}[id];
     }
     void LayoutEditor(double width){
         bool split=width>=838;
@@ -171,13 +181,14 @@ public partial class Planner {
         card.Margin=split?new Thickness(14,0,0,14):new Thickness(0,0,0,14);
         Grid.SetColumn(card,split?1:0);Grid.SetRow(card,split?0:1);
         Ui<UniformGrid>("Fields").Columns=editTab==0&&width>=960?3:width>=490?2:1;
-        Ui<UniformGrid>("InputTabs").Columns=width>=620?4:2;
+        Ui<UniformGrid>("InputTabs").Columns=width>=730?4:width>=480?2:1;
+        DockPanel.SetDock(Ui<WrapPanel>("MonthDock"),width<580?Dock.Top:Dock.Right);
         Ui<UniformGrid>("TrialMetrics").Columns=width>=800?4:2;
         if(tab==1)DrawTrial();
     }
     static void TrialBar(StackPanel chart,string caption,decimal value,decimal max,string color){
         var row=new DockPanel{Margin=new Thickness(0,3,0,3)};
-        var label=Label(caption,13,Muted);label.Width=60;row.Children.Add(label);
+        var label=Label(caption,13,Muted);label.Width=106;row.Children.Add(label);
         var number=Label(Num(value),13,Navy,true);number.TextAlignment=TextAlignment.Right;number.MinWidth=60;
         DockPanel.SetDock(number,Dock.Right);row.Children.Add(number);
         var track=new Grid{Background=Ink("#E2EBF6"),Height=11,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(5,0,5,0)};
@@ -187,28 +198,34 @@ public partial class Planner {
         row.Children.Add(track);chart.Children.Add(row);
     }
     static ResourceValue TrialValue(MonthPlan p,int[] data,int key){
-        decimal sent=key==3?p.Transfer:key==4?-p.Transfer:0;
+        decimal sent=p.Support(key);
         return key==14?new ResourceValue{Need=data[5],Cap=Math.Max(0,data[29]),Unknown=data[29]<0}:
             new ResourceValue{Need=p.Lines[key].demand+sent,Cap=p.Lines[key].capacity,Support=sent};
     }
     void DrawTrial(){
         if(source==null||period.SelectedIndex<0)return;
-        Btn("ShowTrial").Content=Ui<ComboBox>("ImpactLine").SelectedIndex==14?"View breakdown":"View overview";
+        Btn("ShowTrial").Content="View overview";
         var chart=Ui<StackPanel>("ImpactChart");chart.Children.Clear();
         Ui<Border>("TrialAdvice").Child=null;
         var metrics=Ui<UniformGrid>("TrialMetrics");metrics.Children.Clear();
         int m=period.SelectedIndex,key=Ui<ComboBox>("ImpactLine").SelectedIndex;
+        var workingRow=Working(m);
         Txt("TrialNote").Text="Save scenario keeps a separate copy. To update the working plan, review it in Revision History.";
         for(int i=0;i<inputs.Length;i++){
-            int prior=baseline[m][i];bool changed=inputs[i].Text!=(prior<0?"":prior.ToString());
-            int now;
-            priorValues[i].Text=changed?"Was "+(prior<0?"blank":Num(prior))+(prior>=0&&int.TryParse(inputs[i].Text,out now)?"  "+(now-prior).ToString("+#,##0;-#,##0;0"):""):"";
+            int prior=workingRow[i],now;
+            bool changed=inputs[i].Text!=(prior<0?"":prior.ToString());
+            var note=priorValues[i];note.Text="";
+            if(changed&&int.TryParse(inputs[i].Text,out now)){
+                int diff=now-Math.Max(0,prior);
+                note.Foreground=Ink(diff<0?Scarlet:Forest);
+                note.Text=(prior>0?(100m*diff/prior).ToString("+0.0;-0.0;0")+"% ":"Was "+(prior<0?"blank":"0")+" ")+diff.ToString("(+#,##0);(-#,##0);(0)");
+            }
             inputs[i].BorderBrush=Ink(changed?Ocean:"#C4D4E3");
         }
         Txt("TrialScope").Text="";
         var impact=Txt("Impact");
         if(invalid>=0||key<0){impact.Text=Txt("Notice").Text;impact.Foreground=Ink(Scarlet);return;}
-        var raw=ParseRow(edits[m]);var x=Adjusted(raw);var orig=Scaled(baseline[m],baseGrowth);
+        var raw=ParseRow(edits[m]);var x=Adjusted(raw,m);var orig=Working(m);
         var plans=new[]{new MonthPlan(orig,true,BaseOrders(),baseShifts,m),new MonthPlan(x,true,orders,shifts,m)};
         var data=new[]{orig,x};
         var values=new ResourceValue[2];
@@ -218,34 +235,85 @@ public partial class Planner {
         var a=values[0];var b=values[1];
         RenderInference(Ui<Border>("TrialAdvice"),raw,plans[1],key,a);
         bool small=Ui<StackPanel>("Page").ActualWidth<960;
-        var titles=new[]{"All engines",key==5||key==6?"Slot demand":"Line demand","Line capacity","Net gap"};
+        var titles=new[]{"All engines",key==5||key==6?"Service Demand · slots":"Service Demand","Active capacity","Net "+(b.Support==0?"balance":"· IUT "+Signed(b.Support))};
         Txt("TrialScope").Text=(string)Ui<ComboBox>("ImpactLine").SelectedItem+"   ·   "+months[m]+(key<14?"   /   "+ShiftLabel(key,m):"");
         var before=new[]{Num(Lcv(orig)+AutoTotal(orig)+Psb(orig)),Num(a.Need),a.Capacity,a.Signed};
         var after=new[]{Num(Lcv(x)+AutoTotal(x)+Psb(x)),Num(b.Need),b.Capacity,b.Signed};
         for(int i=0;i<4;i++){
             bool gap=i==3&&!b.Unknown;
-            var tone=gap?(b.Gap<0?Scarlet:Forest):Ocean;
+            var tone=gap?Tone(b.Gap,b.Cap):Ocean;
             var figure=Figure(titles[i],after[i],"Plan  "+before[i],gap?tone:Navy,small?19:24);
-            metrics.Children.Add(Tile(small?(UIElement)figure:Illustrated(new[]{0,5,3,6}[i],tone,figure),gap?(b.Gap<0?"#FFF0F2":"#E3F4EC"):i==2?"#E1F1FC":"#E3EDFD",10));
+            metrics.Children.Add(Tile(small?(UIElement)figure:Illustrated(new[]{0,5,3,6}[i],tone,figure),gap?Shade(b.Gap,b.Cap):i==2?"#E1F1FC":"#E3EDFD",10));
         }
         var top=new[]{1m,a.Need,a.Cap,b.Need,b.Cap}.Max();
         for(int j=0;j<2;j++){
-            var title=Label(j==0?"Working plan":"Scenario",15,Navy,true);title.Margin=new Thickness(0,10,0,4);chart.Children.Add(title);
+            var title=new DockPanel{Margin=new Thickness(0,10,0,4)};
+            var badge=Tile(Label(values[j].Ratio+" utilization",12,values[j].Unknown?Muted:Tone(values[j].Gap,values[j].Cap),true),values[j].Unknown?"#EDF1F5":Shade(values[j].Gap,values[j].Cap),4);
+            DockPanel.SetDock(badge,Dock.Right);title.Children.Add(badge);
+            title.Children.Add(Label(j==0?"Working Plan":"Scenario",15,Navy,true));chart.Children.Add(title);
             var v=values[j];
-            TrialBar(chart,"Demand",v.Need,top,j==0?"#80A8D3":Ocean);
+            TrialBar(chart,"Service Demand",v.Need,top,j==0?"#80A8D3":Ocean);
             if(v.Unknown)chart.Children.Add(Label("Capacity unknown",13,Muted));
-            else TrialBar(chart,"Capacity",v.Cap,top,j==0?"#95C9AD":"#359759");
+            else TrialBar(chart,"Capacity "+(j==1?ShiftLabel(key,m):BaseShiftLabel(key,m)),v.Cap,top,j==0?"#95C9AD":"#359759");
         }
         string units=key==5||key==6?" A6 slots":" engines";
-        impact.Foreground=Ink(b.Unknown?Muted:b.Gap<0?Scarlet:Forest);
-        impact.Text=b.Unknown?"H2 supply is unknown.":b.Gap==0?"Demand fully covered":(b.Gap<0?"Shortage ":"Surplus ")+Num(Math.Abs(b.Gap))+units;
-        if(key==3||key==4)
-            chart.Children.Add(Tile(Label("Automatic transfer · South → North\nPlan  "+Num(plans[0].Transfer)+"     Scenario  "+Num(plans[1].Transfer)+"\nSouth shortage  "+Num(Math.Max(0,plans[1].South.Sum()-plans[1].H1-plans[1].Ennore)),13,Ocean,true),"#E5F0FF",8));
+        impact.Foreground=Ink(b.Unknown?Muted:Tone(b.Gap,b.Cap));impact.Background=Ink(b.Unknown?"#EDF1F5":Shade(b.Gap,b.Cap));impact.Padding=new Thickness(10);
+        chart.Children.Add(Label("Δ Demand "+Signed(b.Need-a.Need)+(a.Unknown||b.Unknown?"":"    Δ Capacity "+Signed(b.Cap-a.Cap)),13,Navy,true));
+        impact.Text=b.Unknown?"H2 supply is unknown.":b.Gap==0?"Demand fully covered":(b.Gap<0?"Shortfall ":"Surplus ")+Num(Math.Abs(b.Gap))+units;
+        if(key>=3&&key<=6){
+            var pair=new UniformGrid{Columns=2};
+            for(int j=0;j<2;j++){
+                int other=key<=4?7-key:11-key;
+                var peer=TrialValue(plans[j],data[j],other);
+                pair.Children.Add(Tile(Label((j==0?"Working Plan IUT":"Scenario IUT")+"\n"+plans[j].Direction(key)+"\n"+(other==3||other==5?"North":"South")+" · "+Balance(peer.Gap)+units,13,Ocean,true),"#E5F0FF",8));
+            }
+            chart.Children.Add(pair);
+            var status=new WrapPanel();
+            status.Children.Add(Pill("Before IUT   ",b.Cap-b.Need,b.Cap));
+            status.Children.Add(Pill("Net   ",b.Gap,b.Cap));chart.Children.Add(status);
+        }
     }
-    static Button Step(TextBox box,int delta,int index){
+    Popup adjustment;
+    Button Step(TextBox box,int delta,int index){
         var b=new Button{Content=delta==1?"+":"−",MinHeight=38,Width=40,FontSize=18,Foreground=Ink(Ocean),Padding=new Thickness(3),Background=Ink("#E5F0FF"),Margin=new Thickness(3,0,3,0)};
         AutomationProperties.SetName(b,(delta==1?"Increase ":"Decrease ")+FieldTitle(index));
-        b.Click+=delegate{int n;if(int.TryParse(box.Text,out n)||box.Text=="")box.Text=Math.Max(0,Math.Min(9999999,n+delta)).ToString();};
+        b.Click+=delegate{
+            int current;
+            if((!int.TryParse(box.Text,out current)&&box.Text!="")||current<0)return;
+            var body=new StackPanel{Width=244};
+            if(adjustment!=null)adjustment.IsOpen=false;
+            var pop=adjustment=new Popup{PlacementTarget=b,Placement=PlacementMode.Bottom,StaysOpen=false,AllowsTransparency=true,
+                Child=new Border{Background=Ink("White"),CornerRadius=new CornerRadius(10),BorderBrush=Ink("#AFC6DD"),BorderThickness=new Thickness(1),Padding=new Thickness(14),Child=body}};
+            body.Children.Add(Label((delta>0?"Increase · ":"Decrease · ")+FieldTitle(index),15,Navy,true));
+            var row=new WrapPanel{Margin=new Thickness(0,10,0,0)};body.Children.Add(row);
+            var pct=new TextBox{IsEnabled=current>0,Text=current==0?"—":""};var units=new TextBox();
+            Field(row,"Percent (%)",pct,110);Field(row,"Units (#)",units,110);
+            var preview=Label("Current   "+Num(current),15,Ocean,true);body.Children.Add(preview);
+            var buttons=new UniformGrid{Columns=2,Margin=new Thickness(0,10,0,0)};body.Children.Add(buttons);
+            var apply=new Button{Content="Apply",IsEnabled=false,Background=Ink(Ocean),Foreground=Ink("White")};
+            var cancel=new Button{Content="Cancel"};buttons.Children.Add(apply);buttons.Children.Add(cancel);
+            bool busy=false;decimal next=0;
+            Action<bool> sync=byPercent=>{
+                if(busy)return;busy=true;
+                decimal n;bool ok=decimal.TryParse(byPercent?pct.Text:units.Text,NumberStyles.AllowDecimalPoint,CultureInfo.CurrentCulture,out n)&&n>=0&&n<=2000000000&&(byPercent||n==decimal.Truncate(n));
+                if(!ok)n=0;
+                decimal count=byPercent?decimal.Round(current*n/100,0,MidpointRounding.AwayFromZero):n;
+                if(byPercent)units.Text=ok?count.ToString():"";
+                else if(current>0)pct.Text=ok?(count*100/current).ToString("0.00"):"";
+                next=Math.Max(0,current+delta*count);
+                apply.IsEnabled=ok&&next<=9999999;
+                preview.Text=apply.IsEnabled?Num(current)+"  →  "+Num(next):"Enter a valid adjustment";
+                busy=false;
+            };
+            pct.TextChanged+=delegate{sync(true);};units.TextChanged+=delegate{sync(false);};
+            Action commit=()=>{if(apply.IsEnabled){pop.IsOpen=false;box.Text=next.ToString("0");}};
+            apply.Click+=delegate{commit();};cancel.Click+=delegate{pop.IsOpen=false;};
+            body.PreviewKeyDown+=delegate(object sender,KeyEventArgs e){
+                if(e.Key==Key.Escape){pop.IsOpen=false;e.Handled=true;}
+                if(e.Key==Key.Enter){commit();e.Handled=true;}
+            };
+            pop.Opened+=delegate{(current>0?pct:units).Focus();};pop.IsOpen=true;
+        };
         return b;
     }
     void Navigate(int n){
@@ -257,7 +325,7 @@ public partial class Planner {
         if(invalid>=0&&n!=1&&n!=5){Notice("Correct invalid values in What-if Analysis first.");n=1;}
         if(smallWindow)ToggleRail(false);
         if(n!=2&&detail!=null)detail.IsOpen=false;
-        if(n==1&&tab!=1&&tab!=5)Ui<ComboBox>("ImpactLine").SelectedIndex=resourceBox.SelectedIndex;
+        if(n==1&&tab!=1&&tab!=5)Ui<ComboBox>("ImpactLine").SelectedIndex=FocusKey;
         tab=n;if(n==5)BuildRules();if(n==2&&source!=null)Calculate();SwitchPage();
         period.IsEnabled=Btn("Sample").IsEnabled=source!=null;
         Viewport.ScrollToTop();
@@ -279,8 +347,8 @@ public partial class Planner {
         ImportFile(dialog.FileName,capacity&&!full,full,true,dialog.FilterIndex==(capacity?2:4));
     }
     void Activate(int[][] demand,string file){
-        legacyShift=0;scenarioEvidence=null;scenarioValues=null;baselineVersion=loadedVersion=RuleVersion;scenarioDemand=scenarioCapacity=null;sample=demand;dirty=false;trialTitle="Working plan";baseline=CopyPlan(sample??source);
-        CaptureSettings();SetGrowth(0);baseShifts=Schedule(3);shifts=Schedule(3);baseGrowth=0;
+        overrides=new decimal?[12,fields.Length];baseOverrides=new decimal?[12,fields.Length];legacyShift=0;scenarioEvidence=null;scenarioValues=null;baselineVersion=loadedVersion=RuleVersion;scenarioDemand=scenarioCapacity=null;sample=demand;dirty=false;trialTitle="Working plan";baseline=CopyPlan(sample??source);
+        CaptureSettings();SetGrowth(0);baseShifts=Schedule(2);shifts=Schedule(2);baseGrowth=0;
         Ui<CheckBox>("Filter").IsChecked=false;
         for(int m=0;m<12;m++)Reset(m);
         Txt("Source").Text=(sample==null?file:"Demand   "+file+"     /     Capacity   "+Path.GetFileName(book));
@@ -299,7 +367,7 @@ public partial class Planner {
         if(capacity&&source==null){Notice("");Record("Capacity import",file,false);Navigate(0);Btn("StartDemand").Focus();return;}
         if(savedCapacity==null)throw new InvalidDataException("Import capacity before demand.");
         if(!capacity&&!full)for(int m=0;m<12;m++)foreach(int i in capacityFields)rows[m][i]=savedCapacity[m][i];
-        string diff=baseline==null?"Initial demand import":Difference(rows,Schedule(3),0,dispatch);
+        string diff=baseline==null?"Initial demand import":Difference(rows,Schedule(2),0,dispatch);
         if(!capacity){demandName=file;inputNote=note;}
         source=rows;
         Activate(rows,demandName);

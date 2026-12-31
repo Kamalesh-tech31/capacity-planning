@@ -1,6 +1,6 @@
 # Engine Planner · Formula handbook
 
-**FY 2026–27 · Rule set FY27.3 · 135 formulas and checks in 23 categories**
+**FY 2026–27 · Rule set FY27.4 · 140 formulas and checks in 23 categories**
 
 This guide covers the offline Windows planner. Use **Ctrl+6 → Formula register** and search an ID to see the same definition in the app. Select **Calculation trace** to inspect recorded inputs, the substituted Excel expression and the C# source. **Verification report** lists exceptions and exports the review workbook and PDF.
 
@@ -9,11 +9,20 @@ This guide covers the offline Windows planner. Use **Ctrl+6 → Formula register
 | Question | Read first |
 |---|---|
 | Why is North short after South sends support? | [HAS02](#has02) → [HAS03](#has03) → [TRF01](#trf01) → [TRF03](#trf03) |
-| Why do Overview and the heatmap disagree? | [Local utilization](#kpi04), [assigned load](#asn01), [assigned utilization](#htm01) |
+| How does IUT change assigned load? | [Local utilization](#kpi04), [assigned load](#asn01), [assigned utilization](#htm01) |
 | Which total excludes SPD? | [Planning total](#dem04), [with SPD](#dem05), [source reconciliation](#val06) |
 | Why is the A assembly load different from the engine count? | [Regional split](#reg05) → [North slots](#aas01) or [South slots](#aas02) → [line load](#aas03) |
-| Can surplus hide a shortage? | [Gross shortage](#brk04), [gross surplus](#brk05), [net gap](#brk06) |
+| Can surplus hide a shortfall? | [Gross shortfall](#brk04), [gross surplus](#brk05), [net gap](#brk06) |
 | How does an edit affect a saved plan? | [Input difference](#wif01), [baseline comparison](#wif04), [revision totals](#rev02) |
+
+## Planning rules
+
+- Start new plans and reopen revisions at 2 Shifts wherever that option exists. Historical schedules stay intact.
+- Global growth applies once per eligible field across all twelve months. The editor works in adjusted units. The popover rounds percentage changes to whole engines and clamps decreases at zero.
+- Green covers demand. Yellow means a net shortfall of up to 10% of installed capacity, inclusive. Red means more than 10%. Missing limits are grey. The heatmap shows local demand.
+- H-Series and A-Series assembly use local capacity first. Either region can supply unmet orders. H1 and Ennore share Southern H demand. A-Series shipments use whole engines and each plant’s own A4 conversion factor.
+- Sum actual IUT by direction across months. Annual net balance uses annual installed capacity plus net support less annual demand. Monthly shortfalls remain visible for scheduling.
+- Monthly skew equals 100 minus monthly demand divided by the twelve-month average times 100. Zero annual demand produces zero skew.
 
 ## Worked example · July 2026
 
@@ -25,14 +34,14 @@ These are verification values from the FY27 presentation and **fictional practic
 | South local demand | 1,810 + 2,344 + 1,152 | 5,306 |
 | North gap at 3S | MAX(0, 5,306 − 4,480) | 826 |
 | South surplus | MAX(0, 3,220 + 2,520 − 5,306) | 434 |
-| Automatic transfer | MIN(826, 434) | 434 |
+| IUT · South → North | MIN(826, 434) | 434 |
 | North serviced | MIN(5,306, 4,480 + 434) | 4,914 |
-| **North shortage** | **MAX(0, 5,306 − 4,480 − 434)** | **392** |
+| **North shortfall** | **MAX(0, 5,306 − 4,480 − 434)** | **392** |
 | Local utilization | 5,306 ÷ 4,480 × 100 | 118.4% |
 | Assigned utilization | (5,306 − 434) ÷ 4,480 × 100 | 108.8% |
 | Coverage | 4,914 ÷ 5,306 × 100 | 92.6% |
 
-Switching only North to 2S changes the installed limit to 3,200. South still has 434 surplus. The shortage is **5,306 − 3,200 − 434 = 1,672 engines**. The [capacity target](#inf01) is **3,200 + 1,672 = 4,872**. Moving to 3S covers **1,280** of the shortage and leaves **392** to cover. The two assigned loads still sum to 10,612 engines.
+Switching only North to 2S changes the installed limit to 3,200. South still has 434 surplus. The shortfall is **5,306 − 3,200 − 434 = 1,672 engines**. The [capacity target](#inf01) is **3,200 + 1,672 = 4,872**. Moving to 3S covers **1,280** of the shortfall and leaves **392** to cover. The two assigned loads still sum to 10,612 engines.
 
 FY27 planning demand reconciles as **160,020 Auto + 89,465 LCV + 36,921 PSB = 286,406 engines**. Adding 4,350 SPD engines explains the presentation total of 290,756. SPD blocks are excluded.
 
@@ -56,17 +65,17 @@ FY27 planning demand reconciles as **160,020 Auto + 89,465 LCV + 36,921 PSB = 28
 - [REG · Allocation](#reg) · 6
 - [CAP · Limits and shifts](#cap) · 7
 - [HAS · H assembly](#has) · 6
-- [TRF · Transfers](#trf) · 4
+- [TRF · Transfers](#trf) · 7
 - [AAS · A assembly](#aas) · 7
 - [LCV · LCV assembly](#lcv) · 2
 - [PSB · PSB assembly](#psb) · 3
 - [MCH · Machining](#mch) · 5
-- [BOF · Outside supply](#bof) · 4
+- [BOF · BOF](#bof) · 4
 - [KPI · Overview metrics](#kpi) · 9
 - [COV · Coverage](#cov) · 3
 - [ASN · Assigned work](#asn) · 2
 - [BRK · Breakdown](#brk) · 11
-- [ANN · Annual totals](#ann) · 16
+- [ANN · Annual totals](#ann) · 18
 - [HTM · Heatmap](#htm) · 5
 - [WIF · What-if](#wif) · 6
 - [REV · Revisions](#rev) · 3
@@ -241,7 +250,7 @@ Divide one planning category's annual engines by all annual planning engines. Ro
 Apply the growth percentage to each eligible source quantity before routing. Round each result independently, with halfway values away from zero. For example, 15 with 10% growth becomes 17.
 
 - **Where to look** — What-if / Monthly inputs · Overview / Demand increase · What-if / All engines
-- **Implementation** — [Scenario.cs · Scaled · line 113](src/Scenario.cs#L113)
+- **Implementation** — [Scenario.cs · Scaled · line 162](src/Scenario.cs#L162)
 - **Excel** — `=ROUND(Input*(1+Growth/100),0)`
 - **Depends on** — [IMP01](#imp01)
 
@@ -253,7 +262,7 @@ Apply the growth percentage to each eligible source quantity before routing. Rou
 Preserve both SPD fields exactly through growth and exclude them from all production requirements.
 
 - **Where to look** — What-if / Monthly inputs · Import review / Demand overview
-- **Implementation** — [Scenario.cs · Scaled · line 112](src/Scenario.cs#L112)
+- **Implementation** — [Scenario.cs · Scaled · line 161](src/Scenario.cs#L161)
 - **Excel** — `=Original`
 
 <a id="rte"></a>
@@ -267,7 +276,7 @@ Preserve both SPD fields exactly through growth and exclude them from all produc
 Add base A6 and PSB A6 before splitting A assembly or checking SPU machining. A combined legacy quantity already includes its routed contribution.
 
 - **Where to look** — Import review / Monthly totals · What-if / Monthly inputs
-- **Implementation** — [Monthly.cs · MonthPlan · line 87](src/Monthly.cs#L87)
+- **Implementation** — [Monthly.cs · MonthPlan · line 114](src/Monthly.cs#L114)
 - **Excel** — `=BaseA6+PsbA6`
 - **Depends on** — [GRW01](#grw01)
 
@@ -279,7 +288,7 @@ Add base A6 and PSB A6 before splitting A assembly or checking SPU machining. A 
 Add base P15 and PSB P15 before checking machining and assembly at H1.
 
 - **Where to look** — Import review / Monthly totals · What-if / Monthly inputs
-- **Implementation** — [Monthly.cs · MonthPlan · line 83](src/Monthly.cs#L83)
+- **Implementation** — [Monthly.cs · MonthPlan · line 110](src/Monthly.cs#L110)
 - **Excel** — `=BaseP15+PsbP15`
 - **Depends on** — [GRW01](#grw01)
 
@@ -318,7 +327,7 @@ Process H4, H6 2V and H6 4V in that fixed sequence. Prior is the sum before this
 South receives the exact remainder of each H family. It can receive the extra unit even when North received the previous family's extra unit.
 
 - **Where to look** — Logic & Rules / Calculation trace · Import review / Monthly totals
-- **Implementation** — [Monthly.cs · MonthPlan · line 64](src/Monthly.cs#L64)
+- **Implementation** — [Monthly.cs · MonthPlan · line 89](src/Monthly.cs#L89)
 - **Excel** — `=Family-North`
 - **Depends on** — [REG01](#reg01)
 
@@ -330,7 +339,7 @@ South receives the exact remainder of each H family. It can receive the extra un
 Add the three North family shares. This equals half the total Auto H volume rounded up. PNR's local demand is measured before supply from South.
 
 - **Where to look** — Import review / Monthly totals · Overview / Monthly chart and tooltip · Overview / Monthly demand bar · What-if / Line demand · Breakdown / Monthly calculation details
-- **Implementation** — [Scenario.cs · At · line 133](src/Scenario.cs#L133)
+- **Implementation** — [Scenario.cs · At · line 183](src/Scenario.cs#L183)
 - **Excel** — `=ROUNDUP(TotalH/2,0)`
 - **Depends on** — [REG01](#reg01)
 
@@ -342,7 +351,7 @@ Add the three North family shares. This equals half the total Auto H volume roun
 Add the South family remainders. This equals half the total Auto H volume rounded down. Outgoing work is added later.
 
 - **Where to look** — Import review / Monthly totals · Overview / Monthly chart and tooltip · Overview / Monthly demand bar · What-if / Line demand · Breakdown / Monthly calculation details
-- **Implementation** — [Scenario.cs · At · line 133](src/Scenario.cs#L133)
+- **Implementation** — [Scenario.cs · At · line 183](src/Scenario.cs#L183)
 - **Excel** — `=INT(TotalH/2)`
 - **Depends on** — [REG02](#reg02)
 
@@ -400,22 +409,22 @@ The capacity review projects one monthly limit over 12 identical months. A chang
 
 **IF(Shift=3, ThreeShift, TwoShift)**
 
-Resolve each line's shift for the selected month. When both limits exist, 3 selects the three-shift limit and 2 selects the two-shift limit. The default is 3S. Bulk actions skip fixed months.
+Resolve each line's shift for the selected month. When both limits exist, 3 selects the three-shift limit and 2 selects the two-shift limit. New and reopened plans use 2 Shifts wherever available. Saved history retains the original schedule.
 
-- **Where to look** — Overview / Capacity · Overview / Month shift control · What-if / Line capacity · Breakdown / Monthly calculation details · Annual Heatmap / Resource × month
-- **Implementation** — [Monthly.cs · MonthPlan · line 59](src/Monthly.cs#L59)
+- **Where to look** — Overview / Capacity · Overview / Month shift control · What-if / Line capacity · Breakdown / Monthly calculation details · Heatmap / Resource × month
+- **Implementation** — [Monthly.cs · MonthPlan · line 84](src/Monthly.cs#L84)
 - **Excel** — `=IF(Shift=3,ThreeShift,TwoShift)`
 - **Depends on** — [CAP01](#cap01)
 
 <a id="cap04"></a>
-### CAP04 · Fixed or single limit
+### CAP04 · Single available limit
 
 **OnlyLimit**
 
 When only one limit exists it is used for either shift. A BOF supplier has one reference limit. A blank optional H2 limit stays unknown. An explicit zero is a known limit.
 
-- **Where to look** — Overview / Capacity · Overview / Month shift control · What-if / Line capacity · Breakdown / Monthly calculation details · Annual Heatmap / Resource × month
-- **Implementation** — [Monthly.cs · Base · line 45](src/Monthly.cs#L45)
+- **Where to look** — Overview / Capacity · Overview / Month shift control · What-if / Line capacity · Breakdown / Monthly calculation details · Heatmap / Resource × month
+- **Implementation** — [Monthly.cs · Base · line 70](src/Monthly.cs#L70)
 - **Excel** — `=OnlyLimit`
 
 <a id="cap05"></a>
@@ -425,8 +434,8 @@ When only one limit exists it is used for either shift. A BOF supplier has one r
 
 H1 and Ennore share the South schedule. Resolve each site's own available limit before adding them. A fixed site stays fixed.
 
-- **Where to look** — Overview / Capacity · Overview / Month shift control · Overview / H assembly balance · What-if / Line capacity · Breakdown / Monthly calculation details · Annual Heatmap / Resource × month
-- **Implementation** — [Monthly.cs · MonthPlan · line 90](src/Monthly.cs#L90)
+- **Where to look** — Overview / Capacity · Overview / Month shift control · Overview / H assembly balance · What-if / Line capacity · Breakdown / Monthly calculation details · Heatmap / Resource × month
+- **Implementation** — [Monthly.cs · MonthPlan · line 117](src/Monthly.cs#L117)
 - **Excel** — `=H1Limit+EnnoreLimit`
 - **Depends on** — [CAP03](#cap03) · [CAP04](#cap04)
 
@@ -442,14 +451,14 @@ The schedule stores 14 line choices per month, with April at index 0. July PNR i
 - **Excel** — `=MonthIndex*LineCount+LineIndex`
 
 <a id="cap07"></a>
-### CAP07 · Fixed shift control (1 = fixed)
+### CAP07 · Single available configuration
 
 **IF(SelectableSites=0, 1, 0)**
 
 A line is fixed when none of its sites can switch. South can switch if either H1 or Ennore has both limits. A fixed month has no shift toggle.
 
 - **Where to look** — Overview / Month shift control
-- **Implementation** — [Scenario.cs · FixedLimit · line 146](src/Scenario.cs#L146)
+- **Implementation** — [Scenario.cs · FixedLimit · line 195](src/Scenario.cs#L195)
 - **Excel** — `=IF(SelectableSites=0,1,0)`
 - **Depends on** — [CAP04](#cap04)
 
@@ -473,10 +482,10 @@ Each H family takes the smaller of its local demand and unused site capacity. Su
 
 **MAX(0, NorthDemand − PNR)**
 
-Calculate the positive difference between North local demand and PNR's installed limit before any supply arrives. A surplus produces zero shortage.
+Calculate the positive difference between North local demand and PNR's installed limit before any supply arrives. A surplus produces zero shortfall.
 
 - **Where to look** — Overview / H assembly balance · Logic & Rules / Calculation trace
-- **Implementation** — [Monthly.cs · MonthPlan · line 66](src/Monthly.cs#L66)
+- **Implementation** — [Monthly.cs · MonthPlan · line 91](src/Monthly.cs#L91)
 - **Excel** — `=MAX(0,NorthDemand-PNR)`
 - **Depends on** — [REG03](#reg03) · [CAP03](#cap03)
 
@@ -488,19 +497,19 @@ Calculate the positive difference between North local demand and PNR's installed
 Subtract local South demand from combined H1 and Ennore capacity. Only positive surplus may be sent to North.
 
 - **Where to look** — Overview / H assembly balance · Logic & Rules / Calculation trace
-- **Implementation** — [Inference.cs · TransferSummary · line 96](src/Inference.cs#L96)
+- **Implementation** — [Inference.cs · TransferSummary · line 125](src/Inference.cs#L125)
 - **Excel** — `=MAX(0,SouthLimit-SouthDemand)`
 - **Depends on** — [CAP05](#cap05) · [REG04](#reg04)
 
 <a id="has04"></a>
-### HAS04 · South local shortage
+### HAS04 · South local shortfall
 
 **MAX(0, SouthDemand − SouthLimit)**
 
-If local South demand exceeds its own limit, report that shortage. South cannot send units in this case and North does not supply South.
+If local South demand exceeds its own limit, report that shortfall. South cannot send units in this case and North does not supply South.
 
-- **Where to look** — Overview / H assembly balance · Breakdown / Key insights · What-if / Automatic transfer
-- **Implementation** — [Inference.cs · TransferSummary · line 96](src/Inference.cs#L96)
+- **Where to look** — Overview / H assembly balance · Breakdown / Key insights · What-if / IUT
+- **Implementation** — [Inference.cs · TransferSummary · line 125](src/Inference.cs#L125)
 - **Excel** — `=MAX(0,SouthDemand-SouthLimit)`
 - **Depends on** — [REG04](#reg04) · [CAP05](#cap05)
 
@@ -521,7 +530,7 @@ Add PNR production and South support for one North family. Family service cannot
 
 **FamilyDemand − Serviced**
 
-Subtract service from the family requirement. For South, service is local production only. For North it includes incoming support.
+Subtract service from the family requirement. Both regions include incoming IUT in serviced demand.
 
 - **Where to look** — Logic & Rules / Calculation trace
 - **Implementation** — [Planner.cs · Calculate · line 210](src/Planner.cs#L210)
@@ -538,8 +547,8 @@ Subtract service from the family requirement. For South, service is local produc
 
 Limit support to the smaller of North's gap and South's available surplus. The production model sums actual family shipments. A zero on either side means no transfer.
 
-- **Where to look** — Overview / IUT · Overview / Monthly chart and tooltip · Overview / Demand coverage ring · What-if / Automatic transfer · Breakdown / Monthly calculation details · Breakdown / Key insights · Revision History / Saved scenario details
-- **Implementation** — [Monthly.cs · MonthPlan · line 81](src/Monthly.cs#L81)
+- **Where to look** — Overview / IUT · Overview / Monthly chart and tooltip · Overview / Demand coverage ring · What-if / IUT · Breakdown / Monthly calculation details · Breakdown / Key insights · Revision History / Saved scenario details
+- **Implementation** — [Monthly.cs · MonthPlan · line 106](src/Monthly.cs#L106)
 - **Excel** — `=MIN(NorthGap,SouthSurplus)`
 - **Depends on** — [HAS02](#has02) · [HAS03](#has03) · [TRF02](#trf02)
 
@@ -551,7 +560,7 @@ Limit support to the smaller of North's gap and South's available surplus. The p
 For each family in dispatch order, subtract PNR production from North demand. Send up to the remaining South surplus, then reduce the surplus before processing the next family.
 
 - **Where to look** — Logic & Rules / Calculation trace
-- **Implementation** — [Monthly.cs · MonthPlan · line 80](src/Monthly.cs#L80)
+- **Implementation** — [Monthly.cs · MonthPlan · line 105](src/Monthly.cs#L105)
 - **Excel** — `=MIN(FamilyDemand-LocalBuilt,SurplusRemaining)`
 - **Depends on** — [HAS01](#has01) · [HAS03](#has03)
 
@@ -560,10 +569,10 @@ For each family in dispatch order, subtract PNR production from North demand. Se
 
 **MAX(0, NorthDemand − PNR − Received)**
 
-Subtract installed PNR capacity and received support from North demand. Clamp the result at zero. The positive remainder is the red shortage.
+Subtract installed PNR capacity and received support from North demand. Clamp the result at zero. Classify the remaining shortfall against installed capacity.
 
-- **Where to look** — Overview / Shortage · Overview / H assembly balance · Overview / North monthly shortage strip · Overview / Monthly chart and tooltip · Breakdown / Monthly calculation details · Breakdown / Key insights
-- **Implementation** — [Monthly.cs · NorthShort · line 40](src/Monthly.cs#L40)
+- **Where to look** — Overview / Shortfall · Overview / H assembly balance · Overview / North monthly shortfall strip · Overview / Monthly chart and tooltip · Breakdown / Monthly calculation details · Breakdown / Key insights
+- **Implementation** — [Monthly.cs · NorthShort · line 65](src/Monthly.cs#L65)
 - **Excel** — `=MAX(0,NorthDemand-PNR-Received)`
 - **Depends on** — [HAS02](#has02) · [TRF01](#trf01)
 
@@ -575,9 +584,45 @@ Subtract installed PNR capacity and received support from North demand. Clamp th
 Deduct South's own demand and its exports from South capacity. Only unused capacity after both commitments counts as surplus.
 
 - **Where to look** — Overview / Surplus · Overview / H assembly balance · Breakdown / Monthly calculation details
-- **Implementation** — [Monthly.cs · SouthSpare · line 41](src/Monthly.cs#L41)
+- **Implementation** — [Monthly.cs · SouthSpare · line 66](src/Monthly.cs#L66)
 - **Excel** — `=MAX(0,SouthLimit-SouthDemand-Sent)`
 - **Depends on** — [HAS03](#has03) · [TRF01](#trf01)
+
+<a id="trf05"></a>
+### TRF05 · H-Series North to South
+
+**MIN(MAX(0, SouthDemand − SouthCapacity), MAX(0, NorthCapacity − NorthDemand))**
+
+Supply the unmet South engine orders with PNR surplus in dispatch priority order.
+
+- **Where to look** — Overview / IUT · Heatmap / Resource × month · What-if / IUT
+- **Implementation** — [Monthly.cs · MonthPlan · line 108](src/Monthly.cs#L108)
+- **Excel** — `=MIN(MAX(0,SouthDemand-SouthCapacity),MAX(0,NorthCapacity-NorthDemand))`
+- **Depends on** — [REG03](#reg03) · [REG04](#reg04)
+
+<a id="trf06"></a>
+### TRF06 · A-Series sending slots
+
+**ROUNDUP(A4 × 100 ÷ Factor, 0) + A6**
+
+Transfer whole engines in priority order. The sender uses factor 124 at PNR and 142 at Ennore.
+
+- **Where to look** — What-if / IUT · Breakdown / Monthly calculation details
+- **Implementation** — [Monthly.cs · RouteA · line 55](src/Monthly.cs#L55)
+- **Excel** — `=ROUNDUP(A4*100/Factor,0)+A6`
+- **Depends on** — [AAS04](#aas04) · [AAS05](#aas05)
+
+<a id="trf07"></a>
+### TRF07 · A-Series receiving slots
+
+**ROUNDUP(Total × 100 ÷ Factor, 0) − ROUNDUP((Total − Sent) × 100 ÷ Factor, 0) + Six**
+
+Recalculate the receiving plant’s slots after imported A4 and A6 engines leave its production queue.
+
+- **Where to look** — Breakdown / Monthly calculation details · What-if / IUT
+- **Implementation** — [Monthly.cs · RouteA · line 57](src/Monthly.cs#L57)
+- **Excel** — `=ROUNDUP(Total*100/Factor,0)-ROUNDUP((Total-Sent)*100/Factor,0)+Six`
+- **Depends on** — [TRF06](#trf06)
 
 <a id="aas"></a>
 ## AAS · A assembly
@@ -662,7 +707,7 @@ When A4 has priority, reserve zero slots for A6. With A6 first, reserve up to th
 Subtract actual engines built from each family's own engine requirement. This family result uses engines even though the assembly line gap is expressed in slots.
 
 - **Where to look** — Logic & Rules / Calculation trace
-- **Implementation** — [Planner.cs · Calculate · line 227](src/Planner.cs#L227)
+- **Implementation** — [Planner.cs · Calculate · line 229](src/Planner.cs#L229)
 - **Excel** — `=Required-Covered`
 - **Depends on** — [AAS04](#aas04) · [AAS05](#aas05)
 
@@ -677,7 +722,7 @@ Subtract actual engines built from each family's own engine requirement. This fa
 P15 assembly at H1 receives the entire P15 pool. It has a separate capacity check from P15 machining.
 
 - **Where to look** — Overview / Monthly chart and tooltip · What-if / Line demand · Breakdown / Monthly calculation details
-- **Implementation** — [Monthly.cs · MonthPlan · line 94](src/Monthly.cs#L94)
+- **Implementation** — [Monthly.cs · MonthPlan · line 121](src/Monthly.cs#L121)
 - **Excel** — `=P15Pool`
 - **Depends on** — [RTE02](#rte02)
 
@@ -689,7 +734,7 @@ P15 assembly at H1 receives the entire P15 pool. It has a separate capacity chec
 ZD30 assembly at H1 receives the entire ZD30 pool. Do not count assembly and machining together as extra demand.
 
 - **Where to look** — Overview / Monthly chart and tooltip · What-if / Line demand · Breakdown / Monthly calculation details
-- **Implementation** — [Monthly.cs · MonthPlan · line 96](src/Monthly.cs#L96)
+- **Implementation** — [Monthly.cs · MonthPlan · line 123](src/Monthly.cs#L123)
 - **Excel** — `=ZD30Pool`
 - **Depends on** — [RTE03](#rte03)
 
@@ -704,7 +749,7 @@ ZD30 assembly at H1 receives the entire ZD30 pool. Do not count assembly and mac
 Apply the single H1 PSB assembly limit to the combined PSB H-family demand. A pooled plan does not assign service to individual families.
 
 - **Where to look** — Import review / Monthly totals · Overview / Monthly chart and tooltip · What-if / Line demand · Breakdown / Monthly calculation details
-- **Implementation** — [Monthly.cs · MonthPlan · line 97](src/Monthly.cs#L97)
+- **Implementation** — [Monthly.cs · MonthPlan · line 124](src/Monthly.cs#L124)
 - **Excel** — `=PsbH2+PsbH4+PsbH6`
 - **Depends on** — [DEM03](#dem03)
 
@@ -716,19 +761,19 @@ Apply the single H1 PSB assembly limit to the combined PSB H-family demand. A po
 Only a saved explicit PSB priority produces a family allocation. Serve each family from capacity left by earlier families. Pooled mode has no such result.
 
 - **Where to look** — Logic & Rules / Calculation trace
-- **Implementation** — [Monthly.cs · MonthPlan · line 85](src/Monthly.cs#L85)
+- **Implementation** — [Monthly.cs · MonthPlan · line 112](src/Monthly.cs#L112)
 - **Excel** — `=MIN(FamilyDemand,RemainingLimit)`
 - **Depends on** — [PSB01](#psb01)
 
 <a id="psb03"></a>
-### PSB03 · PSB family shortage with saved priorities
+### PSB03 · PSB family shortfall with saved priorities
 
 **FamilyDemand − Built**
 
-When an explicit allocation exists, subtract built units from the PSB family requirement. A pooled result cannot establish which family has a shortage.
+When an explicit allocation exists, subtract built units from the PSB family requirement. A pooled result cannot establish which family has a shortfall.
 
 - **Where to look** — Logic & Rules / Calculation trace
-- **Implementation** — [Planner.cs · Calculate · line 237](src/Planner.cs#L237)
+- **Implementation** — [Planner.cs · Calculate · line 239](src/Planner.cs#L239)
 - **Excel** — `=FamilyDemand-Built`
 - **Depends on** — [PSB02](#psb02)
 
@@ -743,7 +788,7 @@ When an explicit allocation exists, subtract built units from the PSB family req
 SPU machining requires all A6 engines before regional allocation. A4 slot conversions do not affect this count.
 
 - **Where to look** — Import review / Monthly totals · Overview / Monthly chart and tooltip · What-if / Line demand · Breakdown / Monthly calculation details
-- **Implementation** — [Monthly.cs · MonthPlan · line 87](src/Monthly.cs#L87)
+- **Implementation** — [Monthly.cs · MonthPlan · line 114](src/Monthly.cs#L114)
 - **Excel** — `=BaseA6+PsbA6`
 - **Depends on** — [RTE01](#rte01)
 
@@ -755,7 +800,7 @@ SPU machining requires all A6 engines before regional allocation. A4 slot conver
 Combine Auto H6 two-valve and PSB H6 for the pooled machining line. PSB H6 assembly remains in the PSB pool.
 
 - **Where to look** — Import review / Monthly totals · Overview / Monthly chart and tooltip · What-if / Line demand · Breakdown / Monthly calculation details
-- **Implementation** — [Monthly.cs · MonthPlan · line 88](src/Monthly.cs#L88)
+- **Implementation** — [Monthly.cs · MonthPlan · line 115](src/Monthly.cs#L115)
 - **Excel** — `=AutoTwoValve+PsbH6`
 - **Depends on** — [GRW01](#grw01)
 
@@ -767,7 +812,7 @@ Combine Auto H6 two-valve and PSB H6 for the pooled machining line. PSB H6 assem
 The four-valve machining line receives only Auto H6 4V. The two-valve and PSB volumes are excluded.
 
 - **Where to look** — Import review / Monthly totals · Overview / Monthly chart and tooltip · What-if / Line demand · Breakdown / Monthly calculation details
-- **Implementation** — [Monthly.cs · MonthPlan · line 89](src/Monthly.cs#L89)
+- **Implementation** — [Monthly.cs · MonthPlan · line 116](src/Monthly.cs#L116)
 - **Excel** — `=AutoFourValve`
 - **Depends on** — [GRW01](#grw01)
 
@@ -779,7 +824,7 @@ The four-valve machining line receives only Auto H6 4V. The two-valve and PSB vo
 P15 machining checks the full base and PSB pool against the machining limit at H1.
 
 - **Where to look** — Import review / Monthly totals · Overview / Monthly chart and tooltip · What-if / Line demand · Breakdown / Monthly calculation details
-- **Implementation** — [Monthly.cs · MonthPlan · line 93](src/Monthly.cs#L93)
+- **Implementation** — [Monthly.cs · MonthPlan · line 120](src/Monthly.cs#L120)
 - **Excel** — `=BaseP15+PsbP15`
 - **Depends on** — [RTE02](#rte02)
 
@@ -791,12 +836,12 @@ P15 machining checks the full base and PSB pool against the machining limit at H
 ZD30 machining checks all three source streams against the machining limit at H1.
 
 - **Where to look** — Import review / Monthly totals · Overview / Monthly chart and tooltip · What-if / Line demand · Breakdown / Monthly calculation details
-- **Implementation** — [Monthly.cs · MonthPlan · line 95](src/Monthly.cs#L95)
+- **Implementation** — [Monthly.cs · MonthPlan · line 122](src/Monthly.cs#L122)
 - **Excel** — `=BaseZD30+MhcvZD30+PsbZD30`
 - **Depends on** — [RTE03](#rte03)
 
 <a id="bof"></a>
-## BOF · Outside supply
+## BOF · BOF
 
 <a id="bof01"></a>
 ### BOF01 · H4 external machining
@@ -806,7 +851,7 @@ ZD30 machining checks all three source streams against the machining limit at H1
 Outside H4 supply covers Auto H4 and PSB H4 together. A supplier warning does not automatically lower the assembly result.
 
 - **Where to look** — Import review / Monthly totals · Overview / Monthly chart and tooltip · What-if / Line demand · Breakdown / Monthly calculation details
-- **Implementation** — [Monthly.cs · MonthPlan · line 97](src/Monthly.cs#L97)
+- **Implementation** — [Monthly.cs · MonthPlan · line 124](src/Monthly.cs#L124)
 - **Excel** — `=AutoH4+PsbH4`
 - **Depends on** — [GRW01](#grw01)
 
@@ -818,7 +863,7 @@ Outside H4 supply covers Auto H4 and PSB H4 together. A supplier warning does no
 Compare all Auto A4 engines with the outside supply limit before converting assembly work into slots.
 
 - **Where to look** — Import review / Monthly totals · Overview / Monthly chart and tooltip · What-if / Line demand · Breakdown / Monthly calculation details
-- **Implementation** — [Monthly.cs · MonthPlan · line 97](src/Monthly.cs#L97)
+- **Implementation** — [Monthly.cs · MonthPlan · line 124](src/Monthly.cs#L124)
 - **Excel** — `=AutoA4`
 - **Depends on** — [GRW01](#grw01)
 
@@ -830,19 +875,19 @@ Compare all Auto A4 engines with the outside supply limit before converting asse
 The external H2 requirement equals PSB H2 even when its supplier capacity is missing.
 
 - **Where to look** — Import review / Monthly totals · Overview / All lines · assigned load · What-if / Line demand · Breakdown / Monthly calculation details
-- **Implementation** — [Scenario.cs · At · line 129](src/Scenario.cs#L129)
+- **Implementation** — [Scenario.cs · At · line 179](src/Scenario.cs#L179)
 - **Excel** — `=PsbH2`
 - **Depends on** — [GRW01](#grw01)
 
 <a id="bof04"></a>
-### BOF04 · H2 supplier shortage if known
+### BOF04 · H2 supplier shortfall if known
 
 **MAX(0, PsbH2 − SupplierLimit)**
 
-A known supplier limit permits a shortage check. Blank means unknown. Zero means all positive requirements are short.
+A known supplier limit permits a shortfall check. Blank means unknown. Zero means all positive requirements are short.
 
 - **Where to look** — Overview / All lines · assigned load · Breakdown / Monthly calculation details · What-if / Net gap
-- **Implementation** — [Monthly.cs · MonthPlan · line 103](src/Monthly.cs#L103)
+- **Implementation** — [Monthly.cs · MonthPlan · line 131](src/Monthly.cs#L131)
 - **Excel** — `=MAX(0,PsbH2-SupplierLimit)`
 - **Depends on** — [BOF03](#bof03)
 
@@ -857,7 +902,7 @@ A known supplier limit permits a shortage check. Blank means unknown. Zero means
 Reapply the selected line's routing, regional allocation and slot conversion to the current inputs before growth. Temporary edits are included, so this may differ from the imported source.
 
 - **Where to look** — Overview / Original demand · Overview / Monthly chart and tooltip
-- **Implementation** — [Scenario.cs · At · line 134](src/Scenario.cs#L134)
+- **Implementation** — [Scenario.cs · At · line 184](src/Scenario.cs#L184)
 - **Excel** — `=UnscaledLineDemand`
 
 <a id="kpi02"></a>
@@ -867,8 +912,8 @@ Reapply the selected line's routing, regional allocation and slot conversion to 
 
 Use the selected monthly limit in the line's own units. The Overview chart marker stays at installed capacity even when support is received or sent.
 
-- **Where to look** — Overview / Capacity · Overview / Monthly chart and tooltip · Overview / All lines · assigned load · Breakdown / Monthly calculation details · What-if / Line capacity · Annual Heatmap / Resource × month
-- **Implementation** — [Scenario.cs · At · line 135](src/Scenario.cs#L135)
+- **Where to look** — Overview / Capacity · Overview / Monthly chart and tooltip · Overview / All lines · assigned load · Breakdown / Monthly calculation details · What-if / Line capacity · Heatmap / Resource × month
+- **Implementation** — [Scenario.cs · At · line 185](src/Scenario.cs#L185)
 - **Excel** — `=SelectedLimit`
 - **Depends on** — [CAP03](#cap03) · [CAP04](#cap04) · [CAP05](#cap05)
 
@@ -880,7 +925,7 @@ Use the selected monthly limit in the line's own units. The Overview chart marke
 Local service cannot exceed either demand or capacity available after dispatch. South exports do not count as local service.
 
 - **Where to look** — Overview / Serviced demand · Overview / Monthly chart and tooltip · Overview / Demand coverage ring · Breakdown / Monthly calculation details · Breakdown / Load by line
-- **Implementation** — [Scenario.cs · Service · line 141](src/Scenario.cs#L141)
+- **Implementation** — [Scenario.cs · Service · line 190](src/Scenario.cs#L190)
 - **Excel** — `=MIN(Demand,Capacity+Incoming-Outgoing)`
 - **Depends on** — [KPI02](#kpi02) · [TRF01](#trf01) · [KPI07](#kpi07) · [KPI08](#kpi08)
 
@@ -892,7 +937,7 @@ Local service cannot exceed either demand or capacity available after dispatch. 
 Divide local demand by installed capacity. This ratio can exceed 100%. A zero limit has no ratio. Overview shows up to one decimal percentage point.
 
 - **Where to look** — Overview / Utilization · Overview / Monthly chart and tooltip
-- **Implementation** — [Scenario.cs · PointValue.Util · line 119](src/Scenario.cs#L119)
+- **Implementation** — [Scenario.cs · PointValue.Util · line 168](src/Scenario.cs#L168)
 - **Excel** — `=ROUND(Demand/Capacity*100,1)`
 - **Depends on** — [KPI02](#kpi02) · [KPI07](#kpi07)
 
@@ -904,19 +949,19 @@ Divide local demand by installed capacity. This ratio can exceed 100%. A zero li
 Positive effective capacity left after serving local demand. Incoming and outgoing are zero for every line except H assembly.
 
 - **Where to look** — Overview / Surplus · Overview / Monthly chart and tooltip · Breakdown / Load by line · Overview / Capacity analysis outcome · What-if / Capacity analysis outcome · Breakdown / Capacity analysis outcome
-- **Implementation** — [Scenario.cs · Service · line 142](src/Scenario.cs#L142)
+- **Implementation** — [Scenario.cs · Service · line 191](src/Scenario.cs#L191)
 - **Excel** — `=MAX(0,Capacity+Incoming-Outgoing-Demand)`
 - **Depends on** — [KPI02](#kpi02) · [TRF01](#trf01) · [KPI07](#kpi07) · [KPI08](#kpi08)
 
 <a id="kpi06"></a>
-### KPI06 · Shortage
+### KPI06 · Shortfall
 
 **MAX(0, Demand − Capacity − Incoming + Outgoing)**
 
-Positive local demand left after effective capacity. Incoming is support to North. Outgoing is work South ships. The result cannot be negative.
+Positive local demand left after effective capacity. Incoming adds support. Outgoing reserves capacity for the other region. The result cannot be negative.
 
-- **Where to look** — Overview / Shortage · Overview / Monthly chart and tooltip · Overview / Demand coverage ring · Breakdown / Load by line · Breakdown / Monthly calculation details · Overview / North monthly shortage strip · Overview / Months with shortages · Overview / Capacity analysis outcome · What-if / Capacity analysis outcome · Breakdown / Capacity analysis outcome
-- **Implementation** — [Scenario.cs · Service · line 142](src/Scenario.cs#L142)
+- **Where to look** — Overview / Shortfall · Overview / Monthly chart and tooltip · Overview / Demand coverage ring · Breakdown / Load by line · Breakdown / Monthly calculation details · Overview / North monthly shortfall strip · Overview / Months with shortfalls · Overview / Capacity analysis outcome · What-if / Capacity analysis outcome · Breakdown / Capacity analysis outcome
+- **Implementation** — [Scenario.cs · Service · line 191](src/Scenario.cs#L191)
 - **Excel** — `=MAX(0,Demand-Capacity-Incoming+Outgoing)`
 - **Depends on** — [KPI02](#kpi02) · [TRF01](#trf01) · [KPI07](#kpi07) · [KPI08](#kpi08)
 
@@ -928,7 +973,7 @@ Positive local demand left after effective capacity. Incoming is support to Nort
 Local demand is the requirement after field-level growth and routing. The audit reverses dispatch from assigned work to recover the same quantity.
 
 - **Where to look** — Overview / Monthly chart and tooltip · Overview / Demand coverage ring · What-if / Line demand · Breakdown / Monthly calculation details
-- **Implementation** — [Scenario.cs · At · line 133](src/Scenario.cs#L133)
+- **Implementation** — [Scenario.cs · At · line 183](src/Scenario.cs#L183)
 - **Excel** — `=Assigned+Incoming-Outgoing`
 - **Depends on** — [GRW01](#grw01) · [REG03](#reg03) · [REG04](#reg04) · [AAS03](#aas03) · [PSB01](#psb01) · [LCV01](#lcv01) · [LCV02](#lcv02) · [MCH01](#mch01) · [MCH02](#mch02) · [MCH03](#mch03) · [MCH04](#mch04) · [MCH05](#mch05) · [BOF01](#bof01) · [BOF02](#bof02) · [BOF03](#bof03)
 
@@ -939,21 +984,21 @@ Local demand is the requirement after field-level growth and routing. The audit 
 
 Add imports and subtract exports from installed capacity. This is the limit available for local service. The audit compares it with service plus remaining surplus.
 
-- **Where to look** — Overview / Serviced demand · Overview / Shortage · Overview / Surplus · Breakdown / Monthly calculation details
-- **Implementation** — [Scenario.cs · Service · line 140](src/Scenario.cs#L140)
+- **Where to look** — Overview / Serviced demand · Overview / Shortfall · Overview / Surplus · Breakdown / Monthly calculation details
+- **Implementation** — [Scenario.cs · Service · line 189](src/Scenario.cs#L189)
 - **Excel** — `=Capacity+Incoming-Outgoing`
 - **Depends on** — [KPI02](#kpi02) · [TRF01](#trf01)
 
 <a id="kpi09"></a>
-### KPI09 · Chart balance label (negative = parenthesized shortage)
+### KPI09 · Chart balance label (negative = parenthesized shortfall)
 
-**Surplus − Shortage**
+**Surplus − Shortfall**
 
-Display an unmet quantity in red parentheses, surplus as a green positive value and no label at exact balance. The audit uses a negative sign for parenthesized shortages.
+Display an unmet quantity in parentheses, surplus as a green positive value and no label at exact balance. The audit uses a negative sign for parenthesized shortfalls.
 
 - **Where to look** — Overview / Monthly chart and tooltip
-- **Implementation** — [Charts.cs · Chart · line 285](src/Charts.cs#L285)
-- **Excel** — `=Surplus-Shortage`
+- **Implementation** — [Charts.cs · Chart · line 353](src/Charts.cs#L353)
+- **Excel** — `=Surplus-Shortfall`
 - **Depends on** — [KPI05](#kpi05) · [KPI06](#kpi06)
 
 <a id="cov"></a>
@@ -967,7 +1012,7 @@ Display an unmet quantity in red parentheses, surplus as a green positive value 
 Divide serviced demand by local demand. With no demand, coverage is undefined. This measures demand met, while utilization measures load against capacity.
 
 - **Where to look** — Overview / Demand coverage ring
-- **Implementation** — [Charts.cs · CoverageText · line 136](src/Charts.cs#L136)
+- **Implementation** — [Charts.cs · CoverageText · line 199](src/Charts.cs#L199)
 - **Excel** — `=ROUND(Serviced/Demand*100,1)`
 - **Depends on** — [KPI03](#kpi03) · [KPI07](#kpi07)
 
@@ -979,7 +1024,7 @@ Divide serviced demand by local demand. With no demand, coverage is undefined. T
 Remove incoming support from service to isolate local production for local customers. The ring shows the received part separately.
 
 - **Where to look** — Overview / Demand coverage ring · Breakdown / Load by line · Overview / Monthly chart and tooltip
-- **Implementation** — [Charts.cs · Ring · line 139](src/Charts.cs#L139)
+- **Implementation** — [Charts.cs · Ring · line 202](src/Charts.cs#L202)
 - **Excel** — `=Serviced-Incoming`
 - **Depends on** — [KPI03](#kpi03) · [TRF01](#trf01)
 
@@ -991,7 +1036,7 @@ Remove incoming support from service to isolate local production for local custo
 Each segment represents its share of local demand. The three quantities are local service, incoming support and unmet demand. Omit zero incoming support. No segments are required for zero demand.
 
 - **Where to look** — Overview / Demand coverage ring
-- **Implementation** — [Charts.cs · Ring · line 152](src/Charts.cs#L152)
+- **Implementation** — [Charts.cs · Ring · line 215](src/Charts.cs#L215)
 - **Excel** — `=Segment/Demand*100`
 - **Depends on** — [COV02](#cov02) · [TRF01](#trf01) · [KPI06](#kpi06)
 
@@ -1003,10 +1048,10 @@ Each segment represents its share of local demand. The three quantities are loca
 
 **Demand − Incoming + Outgoing**
 
-Work assigned to a site excludes orders another site serves for it and includes orders it handles for the other site. Only H assembly transfers change assigned load.
+Work assigned to a site excludes orders another site serves for it and includes orders it handles for the other site. H and A assembly transfers change assigned load.
 
-- **Where to look** — Overview / All lines · assigned load · Annual Heatmap / Resource × month
-- **Implementation** — [Monthly.cs · MonthPlan · line 90](src/Monthly.cs#L90)
+- **Where to look** — Overview / All lines · assigned load · Heatmap / Resource × month
+- **Implementation** — [Monthly.cs · MonthPlan · line 117](src/Monthly.cs#L117)
 - **Excel** — `=Demand-Incoming+Outgoing`
 - **Depends on** — [TRF01](#trf01) · [KPI07](#kpi07)
 
@@ -1015,9 +1060,9 @@ Work assigned to a site excludes orders another site serves for it and includes 
 
 **Capacity − Assigned**
 
-Subtract assigned work from installed capacity. Negative means shortage, positive means surplus and zero means exactly balanced.
+Subtract assigned work from installed capacity. Negative means shortfall, positive means surplus and zero means exactly balanced.
 
-- **Where to look** — Overview / All lines · assigned load · Annual Heatmap / Resource × month
+- **Where to look** — Overview / All lines · assigned load · Heatmap / Resource × month
 - **Implementation** — [Charts.cs · Load.Gap · line 15](src/Charts.cs#L15)
 - **Excel** — `=Capacity-Assigned`
 - **Depends on** — [KPI02](#kpi02) · [ASN01](#asn01)
@@ -1062,15 +1107,15 @@ Add incoming support as positive and outgoing as negative. The two H sites toget
 - **Depends on** — [TRF01](#trf01)
 
 <a id="brk04"></a>
-### BRK04 · Gross shortages
+### BRK04 · Gross shortfalls
 
-**SUM(LineShortages)**
+**SUM(LineShortfalls)**
 
-Add positive shortages individually, excluding unknown limits. Surplus on another line cannot cancel this total.
+Add positive shortfalls individually, excluding unknown limits. Surplus on another line cannot cancel this total.
 
 - **Where to look** — Breakdown / Group metrics · Breakdown / Key insights
 - **Implementation** — [Breakdown.cs · ResourceValue.Sum · line 91](src/Breakdown.cs#L91)
-- **Excel** — `=SUM(LineShortages)`
+- **Excel** — `=SUM(LineShortfalls)`
 - **Depends on** — [KPI06](#kpi06)
 
 <a id="brk05"></a>
@@ -1078,7 +1123,7 @@ Add positive shortages individually, excluding unknown limits. Surplus on anothe
 
 **SUM(LineSurpluses)**
 
-Add positive surplus individually, excluding unknown limits. A group can show both gross surplus and gross shortage.
+Add positive surplus individually, excluding unknown limits. A group can show both gross surplus and gross shortfall.
 
 - **Where to look** — Breakdown / Group metrics
 - **Implementation** — [Breakdown.cs · ResourceValue.Sum · line 91](src/Breakdown.cs#L91)
@@ -1090,7 +1135,7 @@ Add positive surplus individually, excluding unknown limits. A group can show bo
 
 **Capacity + NetSupport − Demand**
 
-Subtract demand from capacity adjusted by signed support. A negative value indicates shortage. For known groups this equals gross surplus minus gross shortage.
+Subtract demand from capacity adjusted by signed support. A negative value indicates shortfall. For known groups this equals gross surplus minus gross shortfall.
 
 - **Where to look** — Breakdown / Group metrics · Breakdown / Line table · Breakdown / Monthly calculation details · What-if / Net gap
 - **Implementation** — [Breakdown.cs · ResourceValue.Gap · line 84](src/Breakdown.cs#L84)
@@ -1112,37 +1157,37 @@ Divide total local demand by total installed capacity. Display a whole percentag
 <a id="brk08"></a>
 ### BRK08 · Serviced line or group
 
-**Demand − GrossShortage**
+**Demand − GrossShortfall**
 
-Subtract gross shortage from local demand for the selected group or line. If capacity is unknown the result is unavailable.
+Subtract gross shortfall from local demand for the selected group or line. If capacity is unknown the result is unavailable.
 
 - **Where to look** — Breakdown / Focus cards · Breakdown / Monthly calculation details
 - **Implementation** — [Breakdown.cs · DrawBreakdown · line 125](src/Breakdown.cs#L125)
-- **Excel** — `=Demand-GrossShortage`
+- **Excel** — `=Demand-GrossShortfall`
 - **Depends on** — [BRK01](#brk01) · [BRK04](#brk04)
 
 <a id="brk09"></a>
 ### BRK09 · Local bar before incoming work
 
-**Demand − Shortage − MAX(0, Support)**
+**Demand − Shortfall − MAX(0, Support)**
 
-For a known limit, remove shortage and any positive incoming support from local demand. The amber segment represents supported or shipped units. Unknown limits use a neutral bar.
+For a known limit, remove shortfall and any positive incoming support from local demand. The amber segment represents supported or shipped units. Unknown limits use a neutral bar.
 
 - **Where to look** — Breakdown / Load by line
 - **Implementation** — [Breakdown.cs · DrawBars · line 289](src/Breakdown.cs#L289)
-- **Excel** — `=Demand-Shortage-MAX(0,Support)`
+- **Excel** — `=Demand-Shortfall-MAX(0,Support)`
 - **Depends on** — [KPI06](#kpi06) · [TRF01](#trf01)
 
 <a id="brk10"></a>
-### BRK10 · Largest line shortage in group
+### BRK10 · Largest line shortfall in group
 
-**MAX(LineShortages)**
+**MAX(LineShortfalls)**
 
-Rank by shortage descending, then unknown limits first, then higher demand. With any known shortage, show the largest one. A focused line overrides the group headline.
+Rank by shortfall descending, then unknown limits first, then higher demand. With any known shortfall, show the largest one. A focused line overrides the group headline.
 
 - **Where to look** — Breakdown / Focus cards
 - **Implementation** — [Breakdown.cs · DrawBreakdown · line 110](src/Breakdown.cs#L110)
-- **Excel** — `=MAX(LineShortages)`
+- **Excel** — `=MAX(LineShortfalls)`
 - **Depends on** — [KPI06](#kpi06)
 
 <a id="brk11"></a>
@@ -1150,7 +1195,7 @@ Rank by shortage descending, then unknown limits first, then higher demand. With
 
 **MAX(LineDemands)**
 
-Without a shortage, an unknown limit takes precedence. Otherwise show the highest-demand line. Exact ties preserve the original group order.
+Without a shortfall, an unknown limit takes precedence. Otherwise show the highest-demand line. Exact ties preserve the original group order.
 
 - **Where to look** — Breakdown / Focus cards
 - **Implementation** — [Breakdown.cs · DrawBreakdown · line 110](src/Breakdown.cs#L110)
@@ -1173,15 +1218,15 @@ Sum April through March by planning category and total. Growth, when active, is 
 - **Depends on** — [DEM04](#dem04) · [KPI02](#kpi02)
 
 <a id="ann02"></a>
-### ANN02 · Sum of monthly shortages
+### ANN02 · Sum of monthly shortfalls
 
-**SUM(Shortages)**
+**SUM(Shortfalls)**
 
-Sum monthly gross shortages. A later surplus does not erase an earlier shortage. The result follows the selected line or group.
+Sum monthly gross shortfalls. A later surplus does not erase an earlier shortfall. The result follows the selected line or group.
 
-- **Where to look** — Breakdown / Key insights · Overview / Annual view
-- **Implementation** — [Breakdown.cs · DrawInsights · line 341](src/Breakdown.cs#L341)
-- **Excel** — `=SUM(Shortages)`
+- **Where to look** — Breakdown / Key insights
+- **Implementation** — [Breakdown.cs · DrawInsights · line 345](src/Breakdown.cs#L345)
+- **Excel** — `=SUM(Shortfalls)`
 - **Depends on** — [BRK04](#brk04)
 
 <a id="ann03"></a>
@@ -1189,34 +1234,34 @@ Sum monthly gross shortages. A later surplus does not erase an earlier shortage.
 
 **SUM(ShortFlags)**
 
-Count months with positive shortage, one per affected month. Overview uses the selected line. Breakdown can use a line or group.
+Count months with positive shortfall, one per affected month. Overview uses the selected line. Breakdown can use a line or group.
 
-- **Where to look** — Breakdown / Key insights · Overview / Months with shortages
-- **Implementation** — [Breakdown.cs · DrawInsights · line 340](src/Breakdown.cs#L340)
+- **Where to look** — Breakdown / Key insights · Overview / Months with shortfalls
+- **Implementation** — [Breakdown.cs · DrawInsights · line 341](src/Breakdown.cs#L341)
 - **Excel** — `=SUM(ShortFlags)`
 - **Depends on** — [KPI06](#kpi06)
 
 <a id="ann04"></a>
-### ANN04 · Peak monthly shortage
+### ANN04 · Peak monthly shortfall
 
-**MAX(Shortages)**
+**MAX(Shortfalls)**
 
-Select the maximum monthly gross shortage. A zero maximum means no known peak shortage.
+Select the maximum monthly gross shortfall. A zero maximum means no known peak shortfall.
 
 - **Where to look** — Breakdown / Focus cards
 - **Implementation** — [Breakdown.cs · DrawBreakdown · line 123](src/Breakdown.cs#L123)
-- **Excel** — `=MAX(Shortages)`
+- **Excel** — `=MAX(Shortfalls)`
 - **Depends on** — [BRK04](#brk04)
 
 <a id="ann05"></a>
-### ANN05 · First shortage period (April = 1)
+### ANN05 · First shortfall period (April = 1)
 
 **MIN(AffectedPeriods)**
 
-Select the earliest month with positive shortage. April has index 1 and March has index 12. If none have a shortage, no month is reported.
+Select the earliest month with positive shortfall. April has index 1 and March has index 12. If none have a shortfall, no month is reported.
 
 - **Where to look** — Breakdown / Key insights
-- **Implementation** — [Breakdown.cs · DrawInsights · line 338](src/Breakdown.cs#L338)
+- **Implementation** — [Breakdown.cs · DrawInsights · line 339](src/Breakdown.cs#L339)
 - **Excel** — `=MIN(AffectedPeriods)`
 - **Depends on** — [BRK04](#brk04)
 
@@ -1225,7 +1270,7 @@ Select the earliest month with positive shortage. April has index 1 and March ha
 
 **MIN(PeakPeriods)**
 
-Choose the earliest occurrence of the largest positive shortage. Ties go to the earlier fiscal month.
+Choose the earliest occurrence of the largest positive shortfall. Ties go to the earlier fiscal month.
 
 - **Where to look** — Breakdown / Focus cards
 - **Implementation** — [Breakdown.cs · DrawBreakdown · line 123](src/Breakdown.cs#L123)
@@ -1237,10 +1282,10 @@ Choose the earliest occurrence of the largest positive shortage. Ties go to the 
 
 **AnnualCapacity − AnnualDemand**
 
-Subtract total annual SPU demand from annual capacity. A positive net balance can coexist with shortages in individual months.
+Subtract total annual SPU demand from annual capacity. A positive net balance can coexist with shortfalls in individual months.
 
 - **Where to look** — Logic & Rules / Calculation trace
-- **Implementation** — [Planner.cs · Calculate · line 258](src/Planner.cs#L258)
+- **Implementation** — [Planner.cs · Calculate · line 260](src/Planner.cs#L260)
 - **Excel** — `=AnnualCapacity-AnnualDemand`
 - **Depends on** — [ANN01](#ann01)
 
@@ -1252,7 +1297,7 @@ Subtract total annual SPU demand from annual capacity. A positive net balance ca
 Sum actual scheduled A6 machining limits at SPU across all twelve months. This can differ from multiplying one limit by twelve.
 
 - **Where to look** — Logic & Rules / Calculation trace
-- **Implementation** — [Planner.cs · Calculate · line 256](src/Planner.cs#L256)
+- **Implementation** — [Planner.cs · Calculate · line 258](src/Planner.cs#L258)
 - **Excel** — `=SUM(Months)`
 - **Depends on** — [KPI02](#kpi02)
 
@@ -1264,7 +1309,7 @@ Sum actual scheduled A6 machining limits at SPU across all twelve months. This c
 Sum monthly SPU requirements for base and PSB A6. No regional slot conversion applies to machining.
 
 - **Where to look** — Logic & Rules / Calculation trace
-- **Implementation** — [Planner.cs · Calculate · line 256](src/Planner.cs#L256)
+- **Implementation** — [Planner.cs · Calculate · line 258](src/Planner.cs#L258)
 - **Excel** — `=SUM(Months)`
 - **Depends on** — [MCH01](#mch01)
 
@@ -1276,7 +1321,7 @@ Sum monthly SPU requirements for base and PSB A6. No regional slot conversion ap
 Sum April through March after growth and monthly rounding. A assembly uses slots.
 
 - **Where to look** — Overview / Annual view
-- **Implementation** — [Scenario.cs · PointValue.Sum · line 122](src/Scenario.cs#L122)
+- **Implementation** — [Scenario.cs · PointValue.Sum · line 171](src/Scenario.cs#L171)
 - **Excel** — `=SUM(MonthlyDemand)`
 - **Depends on** — [KPI07](#kpi07)
 
@@ -1288,32 +1333,32 @@ Sum April through March after growth and monthly rounding. A assembly uses slots
 Add each month’s selected limit across all twelve months.
 
 - **Where to look** — Overview / Annual view
-- **Implementation** — [Scenario.cs · PointValue.Sum · line 122](src/Scenario.cs#L122)
+- **Implementation** — [Scenario.cs · PointValue.Sum · line 171](src/Scenario.cs#L171)
 - **Excel** — `=SUM(MonthlyCapacity)`
 - **Depends on** — [KPI02](#kpi02)
 
 <a id="ann12"></a>
 ### ANN12 · Annual serviced demand
 
-**SUM(MonthlyService)**
+**MIN(Demand, Capacity + Support)**
 
-Sum demand actually covered in each month, including incoming support.
+Use the consolidated annual limit after net monthly IUT.
 
 - **Where to look** — Overview / Annual view
-- **Implementation** — [Scenario.cs · PointValue.Sum · line 123](src/Scenario.cs#L123)
-- **Excel** — `=SUM(MonthlyService)`
+- **Implementation** — [Scenario.cs · PointValue.Sum · line 171](src/Scenario.cs#L171)
+- **Excel** — `=MIN(Demand,Capacity+Support)`
 - **Depends on** — [KPI03](#kpi03)
 
 <a id="ann13"></a>
 ### ANN13 · Annual surplus
 
-**SUM(MonthlySurplus)**
+**MAX(0, Capacity + Support − Demand)**
 
-Add monthly surplus after transfers without reducing shortages elsewhere.
+Surplus and shortfall offset across months on the same resource.
 
 - **Where to look** — Overview / Annual view
-- **Implementation** — [Scenario.cs · PointValue.Sum · line 123](src/Scenario.cs#L123)
-- **Excel** — `=SUM(MonthlySurplus)`
+- **Implementation** — [Scenario.cs · PointValue.Sum · line 171](src/Scenario.cs#L171)
+- **Excel** — `=MAX(0,Capacity+Support-Demand)`
 - **Depends on** — [KPI05](#kpi05)
 
 <a id="ann14"></a>
@@ -1324,7 +1369,7 @@ Add monthly surplus after transfers without reducing shortages elsewhere.
 Divide annual adjusted demand by installed capacity for the same year. Zero capacity has no percentage.
 
 - **Where to look** — Overview / Annual view
-- **Implementation** — [Scenario.cs · PointValue.Util · line 119](src/Scenario.cs#L119)
+- **Implementation** — [Scenario.cs · PointValue.Util · line 168](src/Scenario.cs#L168)
 - **Excel** — `=ROUND(AnnualDemand/AnnualCapacity*100,1)`
 - **Depends on** — [ANN10](#ann10) · [ANN11](#ann11)
 
@@ -1336,7 +1381,7 @@ Divide annual adjusted demand by installed capacity for the same year. Zero capa
 Divide annual serviced demand by annual adjusted demand. Zero demand has no percentage.
 
 - **Where to look** — Overview / Annual view
-- **Implementation** — [Charts.cs · CoverageText · line 136](src/Charts.cs#L136)
+- **Implementation** — [Charts.cs · CoverageText · line 199](src/Charts.cs#L199)
 - **Excel** — `=ROUND(AnnualService/AnnualDemand*100,1)`
 - **Depends on** — [ANN12](#ann12) · [ANN10](#ann10)
 
@@ -1348,9 +1393,33 @@ Divide annual serviced demand by annual adjusted demand. Zero demand has no perc
 Add the twelve monthly requirements before growth.
 
 - **Where to look** — Overview / Annual view
-- **Implementation** — [Scenario.cs · PointValue.Sum · line 122](src/Scenario.cs#L122)
+- **Implementation** — [Scenario.cs · PointValue.Sum · line 171](src/Scenario.cs#L171)
 - **Excel** — `=SUM(OriginalDemand)`
 - **Depends on** — [KPI01](#kpi01)
+
+<a id="ann17"></a>
+### ANN17 · Annual net shortfall
+
+**MAX(0, Demand − Capacity − Support)**
+
+Offset monthly surpluses against monthly gaps. Keep monthly dispatch unchanged.
+
+- **Where to look** — Overview / Annual view
+- **Implementation** — [Scenario.cs · PointValue.Sum · line 171](src/Scenario.cs#L171)
+- **Excel** — `=MAX(0,Demand-Capacity-Support)`
+- **Depends on** — [ANN10](#ann10) · [ANN11](#ann11)
+
+<a id="ann18"></a>
+### ANN18 · Skew across months (%)
+
+**IF(Annual=0, 0, ROUND(100 − Monthly ÷ MAX(1, Annual) × 1200, 1))**
+
+Compare monthly demand with the annual total divided by twelve. Above-average months have negative skew. A zero total returns zero.
+
+- **Where to look** — Overview / Monthly chart and tooltip
+- **Implementation** — [Charts.cs · Skew · line 304](src/Charts.cs#L304)
+- **Excel** — `=IF(Annual=0,0,ROUND(100-Monthly/MAX(1,Annual)*1200,1))`
+- **Depends on** — [ANN10](#ann10)
 
 <a id="htm"></a>
 ## HTM · Heatmap
@@ -1360,58 +1429,58 @@ Add the twelve monthly requirements before growth.
 
 **ROUND(Assigned ÷ Capacity × 100, 1)**
 
-Divide assigned work by installed capacity. The same percentage appears in the assigned-load table and heatmap. A zero limit uses a status in place of a percentage.
+Divide assigned work by installed capacity. The heatmap tooltip uses local demand instead. A zero limit uses a status in place of a percentage.
 
-- **Where to look** — Annual Heatmap / Resource × month · Overview / All lines · assigned load
+- **Where to look** — Heatmap / Resource × month · Overview / All lines · assigned load
 - **Implementation** — [Charts.cs · Load.Use · line 17](src/Charts.cs#L17)
 - **Excel** — `=ROUND(Assigned/Capacity*100,1)`
 - **Depends on** — [KPI02](#kpi02) · [ASN01](#asn01)
 
 <a id="htm02"></a>
-### HTM02 · Cell status (-1 shortage, 0 full, 1 surplus)
+### HTM02 · Capacity status (0 green, 1 yellow, 2 red)
 
-**SIGN(Capacity − Assigned)**
+**IF(Capacity>=Assigned, 0, IF(Capacity × 11>=Assigned × 10, 1, 2))**
 
-Use the sign of assigned balance for the cell colour. Negative is red, positive is green and exact balance uses the full-capacity colour. The label also considers zero capacity.
+Cells display local demand. Use the gap after IUT. Exactly 10% shortfall remains yellow. Unavailable capacity is grey.
 
-- **Where to look** — Annual Heatmap / Resource × month · Overview / All lines · assigned load
-- **Implementation** — [Workspace.cs · Heatmap · line 228](src/Workspace.cs#L228)
-- **Excel** — `=SIGN(Capacity-Assigned)`
+- **Where to look** — Heatmap / Resource × month · Overview / All lines · assigned load
+- **Implementation** — [Inference.cs · Tier · line 99](src/Inference.cs#L99)
+- **Excel** — `=IF(Capacity>=Assigned,0,IF(Capacity*11>=Assigned*10,1,2))`
 - **Depends on** — [ASN02](#asn02)
 
 <a id="htm03"></a>
-### HTM03 · Months with any shortage
+### HTM03 · Months with any shortfall
 
 **SUM(RiskFlags)**
 
-Count a month once if any of the 14 scheduled resources has negative balance. Multiple shortages in one month still count as one. H2 BOF is outside this grid.
+Count a month once if any of the 15 resources has negative balance. Multiple shortfalls in one month still count as one. Missing H2 limits remain unknown.
 
-- **Where to look** — Annual Heatmap / Summary
+- **Where to look** — Heatmap / Summary
 - **Implementation** — [Workspace.cs · Heatmap · line 206](src/Workspace.cs#L206)
 - **Excel** — `=SUM(RiskFlags)`
 - **Depends on** — [HTM02](#htm02)
 
 <a id="htm04"></a>
-### HTM04 · Months without shortages
+### HTM04 · Months without shortfalls
 
 **12 − RiskMonths**
 
-Subtract shortage months from twelve. A month with no scheduled-line shortage can still have an unknown supplier limit.
+Subtract shortfall months from twelve. A month with no scheduled-line shortfall can still have an unknown supplier limit.
 
-- **Where to look** — Annual Heatmap / Summary
+- **Where to look** — Heatmap / Summary
 - **Implementation** — [Workspace.cs · Heatmap · line 208](src/Workspace.cs#L208)
 - **Excel** — `=12-RiskMonths`
 - **Depends on** — [HTM03](#htm03)
 
 <a id="htm05"></a>
-### HTM05 · Cell with zero limit (1 = shortage, 0 = idle)
+### HTM05 · Cell with zero limit (1 = shortfall, 0 = idle)
 
 **IF(Assigned=0, 0, 1)**
 
-When capacity is zero, zero work displays Idle and positive work displays Shortage. The numeric check encodes these two labels as zero and one.
+When capacity is zero, zero work displays Idle and positive work displays Shortfall. The numeric check encodes these two labels as zero and one.
 
-- **Where to look** — Annual Heatmap / Resource × month
-- **Implementation** — [Workspace.cs · Heatmap · line 228](src/Workspace.cs#L228)
+- **Where to look** — Heatmap / Resource × month
+- **Implementation** — [Workspace.cs · Heatmap · line 230](src/Workspace.cs#L230)
 - **Excel** — `=IF(Assigned=0,0,1)`
 - **Depends on** — [ASN01](#asn01)
 
@@ -1426,7 +1495,7 @@ When capacity is zero, zero work displays Idle and positive work displays Shorta
 Subtract the working value from the temporary value of the same input and month. Blank versus known limits are shown as a change of availability.
 
 - **Where to look** — What-if / Monthly inputs
-- **Implementation** — [Dashboard.cs · DrawTrial · line 205](src/Dashboard.cs#L205)
+- **Implementation** — [Dashboard.cs · DrawTrial · line 219](src/Dashboard.cs#L219)
 - **Excel** — `=Current-Baseline`
 
 <a id="wif02"></a>
@@ -1436,8 +1505,8 @@ Subtract the working value from the temporary value of the same input and month.
 
 Reverse the scenario's dispatch to show local demand on its comparison card. Use adjusted H2 demand directly for the supplier row.
 
-- **Where to look** — What-if / Line demand · What-if / Automatic transfer
-- **Implementation** — [Dashboard.cs · TrialValue · line 192](src/Dashboard.cs#L192)
+- **Where to look** — What-if / Line demand · What-if / IUT
+- **Implementation** — [Dashboard.cs · TrialValue · line 203](src/Dashboard.cs#L203)
 - **Excel** — `=Assigned+Incoming-Outgoing`
 - **Depends on** — [ASN01](#asn01) · [TRF01](#trf01)
 
@@ -1446,9 +1515,9 @@ Reverse the scenario's dispatch to show local demand on its comparison card. Use
 
 **Capacity + Incoming − Outgoing − Demand**
 
-Compare scenario demand against its own capacity and signed support. The card shows a signed gap. The accompanying message describes the magnitude as shortage or surplus.
+Compare scenario demand against its own capacity and signed support. The card shows a signed gap. The accompanying message describes the magnitude as shortfall or surplus.
 
-- **Where to look** — What-if / Net gap · What-if / Automatic transfer
+- **Where to look** — What-if / Net gap · What-if / IUT
 - **Implementation** — [Breakdown.cs · ResourceValue.Gap · line 84](src/Breakdown.cs#L84)
 - **Excel** — `=Capacity+Incoming-Outgoing-Demand`
 - **Depends on** — [WIF02](#wif02) · [KPI02](#kpi02)
@@ -1461,7 +1530,7 @@ Compare scenario demand against its own capacity and signed support. The card sh
 Use the working plan's own growth, priorities, shifts and inputs to obtain baseline local demand for comparison.
 
 - **Where to look** — What-if / Line demand
-- **Implementation** — [Dashboard.cs · TrialValue · line 192](src/Dashboard.cs#L192)
+- **Implementation** — [Dashboard.cs · TrialValue · line 203](src/Dashboard.cs#L203)
 - **Excel** — `=Assigned+Incoming-Outgoing`
 - **Depends on** — [GRW01](#grw01) · [ASN01](#asn01)
 
@@ -1485,7 +1554,7 @@ Evaluate the baseline gap using the baseline's own transfer and capacity. The co
 Sum eligible working quantities after baseline growth, excluding SPD. This is the comparison value beside the scenario's all-engine total.
 
 - **Where to look** — What-if / All engines
-- **Implementation** — [Dashboard.cs · DrawTrial · line 223](src/Dashboard.cs#L223)
+- **Implementation** — [Dashboard.cs · DrawTrial · line 240](src/Dashboard.cs#L240)
 - **Excel** — `=SUM(EligibleInputs)`
 - **Depends on** — [DEM04](#dem04)
 
@@ -1493,14 +1562,14 @@ Sum eligible working quantities after baseline growth, excluding SPD. This is th
 ## REV · Revisions
 
 <a id="rev01"></a>
-### REV01 · Annual H transfer in H scope
+### REV01 · Annual IUT volume
 
 **SUM(Transfers)**
 
-Sum all monthly H shipments for the annual transfer note saved in H scope. Other scopes omit the note even if H transfers occurred.
+Sum actual monthly engine shipments in both directions for the selected H-Series or A-Series assembly line.
 
 - **Where to look** — Revision History / Saved scenario details · Overview / Annual view
-- **Implementation** — [History.cs · Record · line 85](src/History.cs#L85)
+- **Implementation** — [History.cs · Record · line 87](src/History.cs#L87)
 - **Excel** — `=SUM(Transfers)`
 - **Depends on** — [TRF01](#trf01)
 
@@ -1512,7 +1581,7 @@ Sum all monthly H shipments for the annual transfer note saved in H scope. Other
 Compare the full-year adjusted planning totals of the working and saved scenarios. Promotion applies the complete saved plan after confirmation.
 
 - **Where to look** — Revision History / Saved scenario details
-- **Implementation** — [History.cs · ReviewRevision · line 173](src/History.cs#L173)
+- **Implementation** — [History.cs · ReviewRevision · line 185](src/History.cs#L185)
 - **Excel** — `=SUM(PlanningMonths)`
 - **Depends on** — [DEM04](#dem04)
 
@@ -1521,10 +1590,10 @@ Compare the full-year adjusted planning totals of the working and saved scenario
 
 **SavedShift**
 
-Older snapshots store one shift. Expand that shift across 12 × 14 schedule entries when the monthly schedule is missing. Fixed sites still use their sole limit.
+Older snapshots store one shift. Expand that shift across 12 × 14 schedule entries when the monthly schedule is missing. Reopening starts at 2 Shifts wherever available.
 
 - **Where to look** — Revision History / Saved scenario details · Overview / Month shift control
-- **Implementation** — [History.cs · SavedSchedule · line 107](src/History.cs#L107)
+- **Implementation** — [History.cs · SavedSchedule · line 109](src/History.cs#L109)
 - **Excel** — `=SavedShift`
 
 <a id="val"></a>
@@ -1538,7 +1607,7 @@ Older snapshots store one shift. Expand that shift across 12 × 14 schedule entr
 Verify that the North and South H allocations together equal the three Auto H families before dispatch.
 
 - **Where to look** — Logic & Rules / Calculation trace
-- **Implementation** — [Monthly.cs · MonthPlan · line 65](src/Monthly.cs#L65)
+- **Implementation** — [Monthly.cs · MonthPlan · line 90](src/Monthly.cs#L90)
 - **Excel** — `=North+South`
 - **Depends on** — [REG03](#reg03) · [REG04](#reg04)
 
@@ -1562,20 +1631,20 @@ Check conservation separately for A4 and pooled A6 before converting either regi
 Compare the reduction in North assigned work with the increase in South assigned work. The difference must be zero.
 
 - **Where to look** — Logic & Rules / Calculation trace
-- **Implementation** — [Monthly.cs · MonthPlan · line 90](src/Monthly.cs#L90)
+- **Implementation** — [Monthly.cs · MonthPlan · line 117](src/Monthly.cs#L117)
 - **Excel** — `=NorthReceived-SouthSent`
 - **Depends on** — [ASN01](#asn01)
 
 <a id="val04"></a>
 ### VAL04 · Demand reconciles
 
-**Serviced + Shortage**
+**Serviced + Shortfall**
 
 Service plus unmet demand must recover the local requirement. H2 cannot be checked without a supplier limit.
 
 - **Where to look** — Logic & Rules / Calculation trace
-- **Implementation** — [Scenario.cs · Service · line 142](src/Scenario.cs#L142)
-- **Excel** — `=Serviced+Shortage`
+- **Implementation** — [Scenario.cs · Service · line 191](src/Scenario.cs#L191)
+- **Excel** — `=Serviced+Shortfall`
 - **Depends on** — [KPI03](#kpi03) · [KPI06](#kpi06)
 
 <a id="val05"></a>
@@ -1586,7 +1655,7 @@ Service plus unmet demand must recover the local requirement. H2 cannot be check
 Local production for local demand, outgoing production and remaining surplus must account for the installed limit. Incoming work is not local production.
 
 - **Where to look** — Logic & Rules / Calculation trace
-- **Implementation** — [Scenario.cs · Service · line 142](src/Scenario.cs#L142)
+- **Implementation** — [Scenario.cs · Service · line 191](src/Scenario.cs#L191)
 - **Excel** — `=LocalProduction+Exports+Surplus`
 - **Depends on** — [COV02](#cov02) · [KPI05](#kpi05)
 
@@ -1619,10 +1688,10 @@ Compare retained presentation section totals and summary rows against their comp
 
 **SUM(RiskFlags)**
 
-Count internal machining and outside-supply shortages plus one warning if H2 supply is unknown. These warnings are separate from assembly service.
+Count internal machining and outside-supply shortfalls plus one warning if H2 supply is unknown. These warnings are separate from assembly service.
 
 - **Where to look** — Logic & Rules / Calculation trace
-- **Implementation** — [Monthly.cs · MonthPlan · line 101](src/Monthly.cs#L101)
+- **Implementation** — [Monthly.cs · MonthPlan · line 129](src/Monthly.cs#L129)
 - **Excel** — `=SUM(RiskFlags)`
 - **Depends on** — [ASN02](#asn02) · [BOF04](#bof04)
 
@@ -1657,7 +1726,7 @@ Compare the local requirement sent to Overview with the matching Breakdown line.
 
 Compare What-if's signed scenario gap with the corresponding assigned-load heatmap balance. They should agree even when local and assigned utilization differ.
 
-- **Where to look** — What-if / Net gap · Annual Heatmap / Resource × month
+- **Where to look** — What-if / Net gap · Heatmap / Resource × month
 - **Implementation** — [Charts.cs · Load.Gap · line 15](src/Charts.cs#L15)
 - **Excel** — `=AssignedGap`
 - **Depends on** — [ASN02](#asn02) · [WIF03](#wif03)
@@ -1679,10 +1748,10 @@ Compare the pre-growth monthly review calculation with the original demand KPI f
 
 **MIN(NorthUnmet, SouthSurplus)**
 
-Support must equal the smaller of unmet North orders and unused South capacity after local production. No reverse transfer is allowed.
+Support must equal the smaller of unmet North orders and unused South capacity after local production. North also supplies South when their positions reverse.
 
 - **Where to look** — Overview / IUT · Logic & Rules / Calculation trace
-- **Implementation** — [Monthly.cs · MonthPlan · line 80](src/Monthly.cs#L80)
+- **Implementation** — [Monthly.cs · MonthPlan · line 105](src/Monthly.cs#L105)
 - **Excel** — `=MIN(NorthUnmet,SouthSurplus)`
 - **Depends on** — [HAS02](#has02) · [HAS03](#has03)
 
@@ -1692,13 +1761,13 @@ Support must equal the smaller of unmet North orders and unused South capacity a
 <a id="inf01"></a>
 ### INF01 · Capacity target at current support
 
-**Capacity + Shortage**
+**Capacity + Shortfall**
 
 Add the uncovered demand to the current monthly limit. Keep current transfers. Use A6-equivalent slots for A assembly and engines elsewhere. A covered line retains its current limit. Unknown supplier limits have no target.
 
 - **Where to look** — Overview / Capacity analysis outcome · What-if / Capacity analysis outcome · Breakdown / Capacity analysis outcome
 - **Implementation** — [Inference.cs · Target · line 15](src/Inference.cs#L15)
-- **Excel** — `=Capacity+Shortage`
+- **Excel** — `=Capacity+Shortfall`
 - **Depends on** — [KPI02](#kpi02) · [KPI06](#kpi06)
 
 <a id="inf02"></a>
@@ -1714,11 +1783,11 @@ Compare 2S with 3S for this line and month only. Skip fixed limits. The saved sc
 - **Depends on** — [CAP03](#cap03)
 
 <a id="inf03"></a>
-### INF03 · Shortage at alternative shift
+### INF03 · Shortfall at alternative shift
 
 **MAX(0, Demand − OtherCapacity − OtherSupport)**
 
-Recalculate the month at the alternative shift. Support received is positive and dispatched support is negative. Any remaining shortage is the additional capacity still required.
+Recalculate the month at the alternative shift. Support received is positive and dispatched support is negative. Any remaining shortfall is the additional capacity still required.
 
 - **Where to look** — Overview / Capacity analysis outcome · What-if / Capacity analysis outcome · Breakdown / Capacity analysis outcome
 - **Implementation** — [Inference.cs · AssessLine · line 60](src/Inference.cs#L60)
@@ -1726,25 +1795,25 @@ Recalculate the month at the alternative shift. Support received is positive and
 - **Depends on** — [INF02](#inf02) · [KPI06](#kpi06) · [TRF01](#trf01)
 
 <a id="inf04"></a>
-### INF04 · Shortage reduction
+### INF04 · Shortfall reduction
 
-**CurrentShortage − OtherShortage**
+**CurrentShortfall − OtherShortfall**
 
-A positive result measures how much of the current shortage a shift change covers. A negative result indicates a larger shortage.
+A positive result measures how much of the current shortfall a shift change covers. A negative result indicates a larger shortfall.
 
 - **Where to look** — Overview / Capacity analysis outcome · What-if / Capacity analysis outcome · Breakdown / Capacity analysis outcome
 - **Implementation** — [Inference.cs · Reduction · line 16](src/Inference.cs#L16)
-- **Excel** — `=CurrentShortage-OtherShortage`
+- **Excel** — `=CurrentShortfall-OtherShortfall`
 - **Depends on** — [KPI06](#kpi06) · [INF03](#inf03)
 
 <a id="inf05"></a>
 ### INF05 · Effect of South shift on North
 
-**OtherNorthShortage − CurrentNorthShortage**
+**OtherNorthShortfall − CurrentNorthShortfall**
 
 Only for South H assembly. A positive value warns against lowering South capacity even when South demand is covered. A negative value shows how much more demand North can serve.
 
 - **Where to look** — Overview / Capacity analysis outcome · What-if / Capacity analysis outcome · Breakdown / Capacity analysis outcome
-- **Implementation** — [Inference.cs · AssessLine · line 62](src/Inference.cs#L62)
-- **Excel** — `=OtherNorthShortage-CurrentNorthShortage`
+- **Implementation** — [Inference.cs · AssessLine · line 66](src/Inference.cs#L66)
+- **Excel** — `=OtherNorthShortfall-CurrentNorthShortfall`
 - **Depends on** — [INF02](#inf02) · [TRF03](#trf03)

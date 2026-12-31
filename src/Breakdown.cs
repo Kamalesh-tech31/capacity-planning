@@ -92,9 +92,9 @@ public partial class Planner {
         }
     }
     ResourceValue ResourceAt(int key,int[] raw,MonthPlan plan){
-        if(key==14&&raw[29]<0)return new ResourceValue{Key=key,Name=lineNames[key],Need=Adjusted(raw)[5],Unknown=true};
+        if(key==14&&raw[29]<0)return new ResourceValue{Key=key,Name=lineNames[key],Need=Adjusted(raw,plan.Month)[5],Unknown=true};
         var point=At(raw,plan,key);
-        decimal support=key==3?point.Sent:-point.Sent;
+        decimal support=point.Support;
         return new ResourceValue{Key=key,Name=lineNames[key],Need=point.Need,Cap=point.Cap,Support=support,Short=point.Short,Surplus=point.Surplus};
     }
     void DrawBreakdown(){
@@ -117,19 +117,19 @@ public partial class Planner {
         DrawResources(displayed,total,w);
         DrawBars(displayed,w);
         var monthRisk=yearly.Select(a=>a.Where(v=>focusKey<0||v.Key==focusKey).Sum(v=>v.Short)).ToArray();
-        DrawInsights(monthRisk,plans,chosen,units);
+        DrawInsights(monthRisk,plans,chosen,units,yearly);
         var focus=Ui<UniformGrid>("ReportFocus");focus.Children.Clear();
         var lead=focusKey<0?displayed[0]:chosen;
         var peak=Array.IndexOf(monthRisk,monthRisk.Max());
-        focus.Children.Add(Tile(Figure(focusKey>=0?"Selected line":lead.Short>0?"Largest shortage":lead.Unknown?"Missing limit":"Highest demand",lead.Name,lead.Unknown?"Check supplier":lead.Short>0?"Shortage "+Num(lead.Short):Num(lead.Need)+" required",Navy,17),"#E6EFFF"));
+        focus.Children.Add(Tile(Figure(focusKey>=0?"Selected line":lead.Short>0?"Largest shortfall":lead.Unknown?"Missing limit":"Highest demand",lead.Name,lead.Unknown?"Check supplier":lead.Short>0?"Shortfall "+Num(lead.Short):Num(lead.Need)+" required",Navy,17),"#E6EFFF"));
         focus.Children.Add(Tile(Figure("Serviced demand",chosen.Unknown?"—":Num(chosen.Need-chosen.Short),units,Ocean,20),"#ECF3FA"));
-        focus.Children.Add(Tile(Figure("Peak shortage",monthRisk.Max()>0?months[peak]:"None known",Num(monthRisk.Max())+" "+units.ToLowerInvariant(),monthRisk.Max()>0?Scarlet:Forest,18),monthRisk.Max()>0?"#FFF0F2":"#E4F5EB"));
+        focus.Children.Add(Tile(Figure("Peak shortfall",monthRisk.Max()>0?months[peak]:"None known",Num(monthRisk.Max())+" "+units.ToLowerInvariant(),monthRisk.Max()>0?Scarlet:Forest,18),monthRisk.Max()>0?"#FFF0F2":"#E4F5EB"));
         Txt("ReportNotes").Text=months[month]+"   /   "+ScenarioTitle+"   ·   Utilization = demand ÷ installed capacity. "+
-            (total.Unknown?"Unknown limits are excluded from shortages.":breakTab==1?"Balances include automatic supply after local demand.":"Select a line to inspect its year and calculation.");
+            (total.Unknown?"Unknown limits are excluded from shortfalls.":breakTab==1||breakTab==5?"Balances include IUT after local demand.":"Select a line to inspect its year and calculation.");
         var advice=Ui<Border>("ReportAdvice");
         if(focusKey>=0||displayed.Length==1)RenderInference(advice,rows[month],plans[month],focusKey>=0?focusKey:displayed[0].Key);
         else RenderGroupInference(advice,rows[month],plans[month],displayed);
-        CalculationDetails(displayed,Adjusted(rows[month]),plans[month],month);
+        CalculationDetails(displayed,Adjusted(rows[month],month),plans[month],month);
     }
     void ReportLayout(double w,bool wide,bool medium){
         var tune=Ui<WrapPanel>("Tuning");
@@ -178,7 +178,7 @@ public partial class Planner {
         bool loss=total.Gap<0&&!total.Unknown;
         panel.Children.Add(Tile(Illustrated(6,loss?Scarlet:Forest,Figure("Net gap",total.Signed,units,loss?Scarlet:Forest,size)),loss?"#FFF0F0":"#E3F4EC"));
         var split=new UniformGrid{Columns=2};
-        var left=Figure("Shortage",total.Unknown&&total.Cap==0?"—":Num(total.Short),"",Scarlet,size-3);
+        var left=Figure("Shortfall",total.Unknown&&total.Cap==0?"—":Num(total.Short),"",Scarlet,size-3);
         var right=Figure("Surplus",total.Unknown&&total.Cap==0?"—":Num(total.Surplus),"",Forest,size-3);
         split.Children.Add(new Border{Child=left,Padding=new Thickness(10,0,2,0),Background=Ink("#FFF0F2"),CornerRadius=new CornerRadius(10,0,0,10)});
         split.Children.Add(new Border{Child=right,Padding=new Thickness(10,0,2,0),Background=Ink("#ECF7F2"),CornerRadius=new CornerRadius(0,10,10,0)});
@@ -272,7 +272,7 @@ public partial class Planner {
         var list=Ui<StackPanel>("ReportGraph");list.Children.Clear();
         list.Children.Add(Label("Load by line",16,Navy,true));
         var legend=new WrapPanel{Margin=new Thickness(0,5,0,8)};
-        var names=new[]{"Local","Surplus","Shortage","Limit","South supply"};
+        var names=new[]{"Local","Surplus","Shortfall","Limit","South supply"};
         var colors=new[]{Ocean,BarGreen,Red,Navy,Amber};
         for(int i=0;i<(breakTab==1?5:4);i++){
             legend.Children.Add(new Border{Width=i==3?3:9,Height=11,Background=Ink(colors[i]),Margin=new Thickness(0,0,4,0)});
@@ -329,19 +329,23 @@ public partial class Planner {
             action.HorizontalAlignment=HorizontalAlignment.Left;
             table.Children.Add(action);
         }
-        if(breakTab==1)table.Children.Add(Tile(Label("South → North   "+Num(plan.Transfer)+" supplied   /   South demand "+Num(plan.South.Sum())+"   /   H1 "+Num(plan.H1)+" + Ennore "+Num(plan.Ennore)+"   /   North shortage "+Num(plan.NorthShort),14,"White",true),Navy));
+        if(breakTab==1)table.Children.Add(Tile(Label(plan.Direction(3)+"   /   South demand "+Num(plan.South.Sum())+"   /   H1 "+Num(plan.H1)+" + Ennore "+Num(plan.Ennore)+"   /   North shortfall "+Num(plan.NorthShort),14,"White",true),Navy));
+        if(breakTab==5)table.Children.Add(Tile(Label(plan.Direction(5)+"   /   A4 "+Num(Math.Abs(plan.A4Flow))+"   /   A6 "+Num(Math.Abs(plan.A6Flow)),14,"White",true),Navy));
         expander.Content=EnableScrolling(new ScrollViewer{HorizontalScrollBarVisibility=ScrollBarVisibility.Auto,VerticalScrollBarVisibility=ScrollBarVisibility.Disabled,Content=table});
     }
-    void DrawInsights(decimal[] risk,MonthPlan[] plans,ResourceValue selected,string units){
+    void DrawInsights(decimal[] risk,MonthPlan[] plans,ResourceValue selected,string units,ResourceValue[][] yearly){
         var list=Ui<StackPanel>("ReportInsights");list.Children.Clear();
         list.Children.Add(Mark(Symbol(6,Ocean),"Key insights",18,Navy));
         int first=Array.FindIndex(risk,x=>x>0);
-        AddInsight(list,Symbol(3,Ocean),"First shortage",first<0?selected.Unknown?"No known shortage": "None this year":months[first]);
+        AddInsight(list,Symbol(3,Ocean),"First shortfall",first<0?selected.Unknown?"No known shortfall": "None this year":months[first]);
         AddInsight(list,Symbol(6,Ocean),"Months over capacity",risk.Count(x=>x>0)+" of 12");
-        AddInsight(list,ReportIcon(7,Scarlet),"Yearly shortage",Num(risk.Sum())+" "+units.ToLowerInvariant());
+        var active=yearly.SelectMany(a=>a).Where(v=>focusKey<0||v.Key==focusKey).ToArray();
+        decimal net=active.GroupBy(v=>v.Key).Sum(g=>Math.Max(0,-g.Sum(v=>v.Gap)));
+        AddInsight(list,ReportIcon(7,Scarlet),"Annual net shortfall",active.Any(v=>v.Unknown)?"Capacity unavailable":Num(net)+" "+units.ToLowerInvariant());
+        AddInsight(list,ReportIcon(7,Scarlet),"Sum of monthly shortfalls",Num(risk.Sum())+" "+units.ToLowerInvariant());
         if(breakTab==1){
             var p=plans[period.SelectedIndex];
-            AddInsight(list,Symbol(4,Ocean),"Automatic · South → North",Num(p.Transfer)+" sent   /   South shortage "+Num(Math.Max(0,p.South.Sum()-p.H1-p.Ennore)));
+            AddInsight(list,Symbol(4,Ocean),p.Direction(3),"   /   South shortfall "+Num(Math.Max(0,p.South.Sum()-p.H1-p.Ennore-p.Reverse)));
         }else if(selected.Unknown)AddInsight(list,Symbol(8,Scarlet),"Incomplete capacity","Check H2 supplier limit");
     }
     static void AddInsight(StackPanel list,UIElement icon,string caption,string value){

@@ -142,7 +142,7 @@ public partial class Planner {
             run.M=m;run.K=-1;run.G=-1;run.Scope="Planning engines";
             var raw=inputs[m];var x=adjusted[m];var p=plans[m];
             var pre=PreviewValues(x);
-            var before=Scaled(baseline[m],baseGrowth);
+            var before=Working(m);
             var working=new MonthPlan(before,true,BaseOrders(),baseShifts,m);
             run.Check("WIF06",Lcv(before)+AutoTotal(before)+Psb(before),demandFields.Where(i=>i!=27&&i!=28).Select(i=>(decimal)before[i]).ToArray());
             var unscaled=PreviewValues(raw);
@@ -157,7 +157,7 @@ public partial class Planner {
             foreach(int i in demandFields){
                 run.Scope=FieldTitle(i);run.K=inputLines[i];
                 if(i==27||i==28)run.Check("GRW02",x[i],raw[i]);
-                else run.Check("GRW01",x[i],raw[i],growth);
+                else run.Check("GRW01",x[i],Math.Abs(overrides[m,i]??raw[i]),growth== -100&&overrides[m,i]<0?0:growth);
             }
             for(int i=0;i<raw.Length;i++)if(raw[i]>=0&&baseline[m][i]>=0&&raw[i]!=baseline[m][i]){
                 run.Scope=FieldTitle(i);run.K=inputLines[i];
@@ -167,7 +167,7 @@ public partial class Planner {
             values[m]=Enumerable.Range(0,15).Select(k=>ResourceAt(k,raw,p)).ToArray();
             for(int k=0;k<15;k++){
                 run.K=k;run.Scope=LineTitle(k);var v=At(raw,p,k);
-                decimal need=v.Need,cap=v.Cap,incoming=k==3?p.Transfer:0,outgoing=k==4?p.Transfer:0;
+                decimal need=v.Need,cap=v.Cap,incoming=Math.Max(0,v.Support),outgoing=Math.Max(0,-v.Support);
                 decimal assigned=k==14?need:p.Lines[k].demand;
                 if(k==3||k==4)run.Check(lineIds[k],need,x[0]+x[1]+x[2]);
                 else if(k==5||k==6){
@@ -197,7 +197,7 @@ public partial class Planner {
                 run.Check("KPI01",v.Original,ReferenceNeed(raw,k));
                 run.Check("KPI07",need,assigned,incoming,outgoing);
                 var trial=TrialValue(p,x,k);var prior=TrialValue(working,before,k);
-                decimal priorIn=k==3?working.Transfer:0,priorOut=k==4?working.Transfer:0;
+                decimal priorIn=Math.Max(0,prior.Support),priorOut=Math.Max(0,-prior.Support);
                 run.Check("WIF02",trial.Need,assigned,incoming,outgoing);
                 run.Check("WIF04",prior.Need,k==14?before[5]:working.Lines[k].demand,priorIn,priorOut);
                 if(!prior.Unknown)run.Check("WIF05",prior.Gap,prior.Cap,priorIn,priorOut,prior.Need);
@@ -245,10 +245,10 @@ public partial class Planner {
                 run.Check("ASN01",assigned,need,incoming,outgoing);
                 run.Check("ASN02",load.Gap,cap,assigned);
                 if(cap>0)run.Check("HTM01",PercentValue(load.Use),assigned,cap);else run.Skip("HTM01","N/A");
-                run.Check("HTM02",Math.Sign(load.Gap),cap,assigned);
+                run.Check("HTM02",Tier(load.Gap,cap),cap,assigned);
             }
             run.K=-1;run.Scope="Supply checks";
-            run.Check("VAL08",p.SupplyWarning.Split(new[]{" shortage of "},StringSplitOptions.None).Length-1+(raw[29]<0?1:0),
+            run.Check("VAL08",p.SupplyWarning.Split(new[]{" shortfall of "},StringSplitOptions.None).Length-1+(raw[29]<0?1:0),
                 new[]{0,1,2,7,9,11,12,14}.Select(k=>values[m][k].Unknown||values[m][k].Short>0?1m:0m).ToArray());
         }
         AuditYear(run,adjusted,plans,values);
@@ -259,9 +259,14 @@ public partial class Planner {
             var sum=PointValue.Sum(plans.Select((plan,i)=>At(inputs[i],plan,k)).ToArray());
             run.Check("ANN10",sum.Need,monthsAtLine.Select(v=>v.Need).ToArray());
             run.Check("ANN11",sum.Cap,monthsAtLine.Select(v=>v.Cap).ToArray());
-            run.Check("ANN12",sum.Cover,monthsAtLine.Select(v=>v.Need-v.Short).ToArray());
-            run.Check("ANN13",sum.Surplus,monthsAtLine.Select(v=>v.Surplus).ToArray());
-            run.Check("ANN02",sum.Short,monthsAtLine.Select(v=>v.Short).ToArray());
+            run.Check("ANN12",sum.Cover,sum.Need,sum.Cap,sum.Support);
+            run.Check("ANN13",sum.Surplus,sum.Cap,sum.Support,sum.Need);
+            run.Check("ANN17",sum.Short,sum.Need,sum.Cap,sum.Support);
+            for(int month=0;month<12;month++){
+                run.M=month;
+                run.Check("ANN18",Skew(monthsAtLine[month].Need,sum.Need),sum.Need,monthsAtLine[month].Need);
+            }
+            run.M=-1;
             if(sum.Cap>0)run.Check("ANN14",PercentValue(sum.Util),sum.Need,sum.Cap);
             if(sum.Need>0)run.Check("ANN15",PercentValue(CoverageText(sum)),sum.Cover,sum.Need);
             run.Check("ANN16",sum.Original,inputs.Select(row=>ReferenceNeed(row,k)).ToArray());
@@ -277,6 +282,7 @@ public partial class Planner {
         r.Check("VAL01",x[0]+x[1]+x[2],n,s);
         r.Check("HAS02",p.BaseShort,n,p.Pnr);
         r.Check("TRF01",p.Transfer,p.BaseShort,limit-p.SouthBuilt.Sum());
+        r.Check("TRF05",p.Reverse,s,limit,p.Pnr,n);
         r.Check("VAL13",p.Transfer,n-p.PnrBuilt.Sum(),limit-p.SouthBuilt.Sum());
         r.Check("TRF03",p.NorthShort,n,p.Pnr,p.Transfer);
         r.Check("VAL03",0,n-p.Lines[3].demand,p.Lines[4].demand-s);
@@ -296,7 +302,7 @@ public partial class Planner {
             r.K=4;r.Scope="South · "+fields[i];
             r.Check("REG02",p.South[i],x[i],p.North[i]);
             r.Check("HAS01",p.SouthBuilt[i],p.South[i],leftS);
-            r.Check("HAS06",p.South[i]-p.SouthBuilt[i],p.South[i],p.SouthBuilt[i]);
+            r.Check("HAS06",p.South[i]-p.SouthBuilt[i]-p.ToSouth[i],p.South[i],p.SouthBuilt[i]+p.ToSouth[i]);
             leftS-=p.SouthBuilt[i];
         }
         foreach(int i in new[]{3,4}){
@@ -308,12 +314,18 @@ public partial class Planner {
         for(int k=5;k<=6;k++){
             r.K=k;r.Scope=LineTitle(k);var a=k==5?p.ANorth:p.ASouth;
             int factor=k==5?124:142;decimal cap=p.Lines[k].capacity;
-            r.Check(k==5?"AAS01":"AAS02",p.Lines[k].demand-a.A6,a.A4);
+            r.Check(k==5?"AAS01":"AAS02",p.Lines[k].demand+p.Support(k)-a.A6,a.A4);
             r.Check("AAS06",a.Reserved,orders.A4First?1:0,a.A6,cap);
             r.Check("AAS04",a.Built4,a.A4,cap,a.Reserved,factor);
             r.Check("AAS05",a.Built6,a.A6,cap,a.Built4,factor);
             r.Scope=LineTitle(k)+" · A4";r.Check("AAS07",a.A4-a.Built4,a.A4,a.Built4);
             r.Scope=LineTitle(k)+" · A6";r.Check("AAS07",a.A6-a.Built6,a.A6,a.Built6);
+        }
+        if(p.Flow(5)!=0){
+            r.K=p.Flow(5)>0?6:5;r.Scope="A-Series IUT sender";
+            r.Check("TRF06",-p.Support(r.K),Math.Abs(p.A4Flow),r.K==5?124:142,Math.Abs(p.A6Flow));
+            r.K=11-r.K;r.Scope="A-Series IUT receiver";
+            r.Check("TRF07",p.Support(r.K),r.K==5?p.ANorth.A4:p.ASouth.A4,r.K==5?124:142,Math.Abs(p.A4Flow),Math.Abs(p.A6Flow));
         }
         if(orders.Psb!=null){
             decimal remaining=p.Lines[13].capacity;
@@ -325,12 +337,12 @@ public partial class Planner {
         }
     }
     void AuditYear(AuditRun r,int[][] year,MonthPlan[] plans,ResourceValue[][] values){
-        r.K=-1;r.G=-1;r.M=-1;r.Scope="14 scheduled lines";
-        int risks=plans.Count(p=>p.Lines.Any(v=>v.Gap<0));
-        r.Check("HTM03",risks,values.Select(v=>v.Take(14).Any(t=>t.Short>0)?1m:0m).ToArray());
+        r.K=-1;r.G=-1;r.M=-1;r.Scope="15 resources";
+        int risks=plans.Count(p=>p.Lines.Any(v=>v.Gap<0)||values[p.Month][14].Short>0);
+        r.Check("HTM03",risks,values.Select(v=>v.Any(t=>t.Short>0)?1m:0m).ToArray());
         r.Check("HTM04",12-risks,risks);
         r.Scope="H assembly";r.K=3;
-        r.Check("REV01",plans.Sum(p=>p.Transfer),plans.Select(p=>p.North.Sum()-p.Lines[3].demand).ToArray());
+        r.Check("REV01",plans.Sum(p=>p.Transfer+p.Reverse),plans.Select(p=>Math.Abs(p.North.Sum()-p.Lines[3].demand)).ToArray());
         r.K=-1;
         var totals=year.Select(PreviewValues).ToArray();
         decimal all=totals.Sum(t=>(decimal)t[3]);
@@ -348,12 +360,12 @@ public partial class Planner {
             r.G=index<0?-1:index;r.K=index<0?-index-1:-1;
             r.Scope=index<0?LineTitle(r.K):reportTitles[index];
             int[] keys=index<0?new[]{r.K}:groupKeys[index];
-            var shortages=new decimal[12];
+            var shortfalls=new decimal[12];
             for(int m=0;m<12;m++){
                 r.M=m;
                 var lines=keys.Select(k=>values[m][k]).ToArray();
                 var v=ResourceValue.Sum(lines,r.Scope);
-                shortages[m]=v.Short;
+                shortfalls[m]=v.Short;
                 if(index>=0){
                     var lead=lines.OrderByDescending(t=>t.Short).ThenByDescending(t=>t.Unknown).ThenByDescending(t=>t.Need).First();
                     if(lead.Short>0)r.Check("BRK10",lead.Short,lines.Select(l=>l.Short).ToArray());
@@ -372,13 +384,13 @@ public partial class Planner {
             }
             r.M=-1;
             if(r.K==14&&values.Any(v=>v[14].Unknown)){r.Skip("ANN02","Incomplete H2 limits");continue;}
-            r.Check("ANN02",shortages.Sum(),shortages);
-            r.Check("ANN03",shortages.Count(q=>q>0),shortages.Select(q=>q>0?1m:0m).ToArray());
-            r.Check("ANN04",shortages.Max(),shortages);
-            if(shortages.Max()>0){
+            r.Check("ANN02",shortfalls.Sum(),shortfalls);
+            r.Check("ANN03",shortfalls.Count(q=>q>0),shortfalls.Select(q=>q>0?1m:0m).ToArray());
+            r.Check("ANN04",shortfalls.Max(),shortfalls);
+            if(shortfalls.Max()>0){
                 var periods=Enumerable.Range(1,12);
-                r.Check("ANN05",Array.FindIndex(shortages,q=>q>0)+1,periods.Where(i=>shortages[i-1]>0).Select(i=>(decimal)i).ToArray());
-                r.Check("ANN06",Array.IndexOf(shortages,shortages.Max())+1,periods.Where(i=>shortages[i-1]==shortages.Max()).Select(i=>(decimal)i).ToArray());
+                r.Check("ANN05",Array.FindIndex(shortfalls,q=>q>0)+1,periods.Where(i=>shortfalls[i-1]>0).Select(i=>(decimal)i).ToArray());
+                r.Check("ANN06",Array.IndexOf(shortfalls,shortfalls.Max())+1,periods.Where(i=>shortfalls[i-1]==shortfalls.Max()).Select(i=>(decimal)i).ToArray());
             }
         }
     }

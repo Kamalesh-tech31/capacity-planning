@@ -31,10 +31,35 @@ public partial class Planner {
             Built6=Math.Min(A6,available-Slots(Built4,factor));
         }
     }
+    static string DirectionText(decimal flow){
+        return flow==0?"No IUT required":(flow>0?"IUT · South → North   ":"IUT · North → South   ")+Num(Math.Abs(flow))+" engines";
+    }
     sealed class MonthPlan {
         public readonly int[] North,South,PnrBuilt,SouthBuilt,Sent,PsbBuilt;
         public readonly AAllocation ANorth,ASouth;
-        public readonly int Pnr,H1,Ennore,Transfer;
+        public readonly int Pnr,H1,Ennore,Transfer,Reverse;
+        public readonly int[] ToSouth;
+        public int A4Flow,A6Flow,NorthSlots,SouthSlots;
+        public int Flow(int k){return k==3||k==4?Transfer-Reverse:k==5||k==6?A4Flow+A6Flow:0;}
+        public int Support(int k){return k==3?Flow(k):k==4?-Flow(k):k==5?NorthSlots:k==6?SouthSlots:0;}
+        public string Direction(int k){return DirectionText(Flow(k));}
+        // Sender consumes its own whole slots. Receiver releases slots for orders served elsewhere.
+        void RouteA(bool fromNorth,bool first){
+            int sender=fromNorth?5:6, receiver=11-sender;
+            var target=fromNorth?ASouth:ANorth;
+            int free=(int)Lines[sender].Gap, factor=fromNorth?124:142;
+            if(free<=0||Lines[receiver].Gap>=0)return;
+            int six=target.A6-target.Built6;
+            int four=Math.Min(target.A4-target.Built4,Math.Max(0,free-(first?0:six))*factor/100);
+            six=Math.Min(six,free-Slots(four,factor));
+            int used=Slots(four,factor)+six;
+            int other=fromNorth?142:124;
+            int released=Slots(target.A4,other)-Slots(target.A4-four,other)+six;
+            NorthSlots=fromNorth?-used:released;
+            SouthSlots=fromNorth?released:-used;
+            A4Flow=fromNorth?-four:four; A6Flow=fromNorth?-six:six;
+            foreach(int k in new[]{5,6})Lines[k]=new Load(Lines[k].demand-Support(k),Lines[k].capacity);
+        }
         public readonly Load[] Lines;
         public readonly List<string> Shifts=new List<string>();
         public int NorthShort {get{return Math.Max(0,North.Sum()-Pnr-Transfer);}}
@@ -79,6 +104,8 @@ public partial class Planner {
             var left=North.Zip(PnrBuilt,(need,built)=>need-built).ToArray();
             Sent=Allocate(left,auto?H1+Ennore-SouthBuilt.Sum():0,order.Auto);
             Transfer=Sent.Sum();
+            ToSouth=Allocate(South.Zip(SouthBuilt,(need,built)=>need-built).ToArray(),auto?Pnr-PnrBuilt.Sum():0,order.Auto);
+            Reverse=ToSouth.Sum();
             int an=Equivalent(x,true),asouth=Equivalent(x,false);
             int p15=x[16]+x[25],zd=Zd(x);
             int psbCap=Capacity(x[30],x[31],Psb(x),auto,"H1 (PSB)");
@@ -87,7 +114,7 @@ public partial class Planner {
                 new Load(x[4]+x[24],Capacity(x[39],x[13],x[4]+x[24],auto,"SPU")),
                 new Load(x[1]+x[7],Capacity(x[40],x[14],x[1]+x[7],auto,"H6 2V")),
                 new Load(x[2],Capacity(x[41],x[15],x[2],auto,"H6 4V")),
-                new Load(n-Transfer,Pnr),new Load(s+Transfer,H1+Ennore),
+                new Load(n-Transfer+Reverse,Pnr),new Load(s+Transfer-Reverse,H1+Ennore),
                 new Load(an,Capacity(x[11],x[35],an,auto,"PNR (A)")),
                 new Load(asouth,Capacity(x[12],x[36],asouth,auto,"Ennore (A)")),
                 new Load(p15,Capacity(x[42],x[18],p15,auto,"P15 machining")),
@@ -97,14 +124,15 @@ public partial class Planner {
                 new Load(x[0]+x[6],x[22]),new Load(x[3],x[23]),new Load(Psb(x),psbCap)};
             ANorth=new AAllocation(x,true,(int)Lines[5].capacity,order.A4First);
             ASouth=new AAllocation(x,false,(int)Lines[6].capacity,order.A4First);
+            if(auto)RouteA(Lines[5].Gap>0,order.A4First);
             var risks=new List<string>();
-            foreach(int i in new[]{0,1,2,7,9,11,12})if(Lines[i].Gap<0)risks.Add(resources[i]+" shortage of "+Num(-Lines[i].Gap));
+            foreach(int i in new[]{0,1,2,7,9,11,12})if(Lines[i].Gap<0)risks.Add(resources[i]+" shortfall of "+Num(-Lines[i].Gap));
             if(x[29]<0)risks.Add("H2 BOF limit unspecified");
-            else if(x[5]>x[29])risks.Add("H2 BOF shortage of "+Num(x[5]-x[29]));
+            else if(x[5]>x[29])risks.Add("H2 BOF shortfall of "+Num(x[5]-x[29]));
             SupplyWarning=risks.Count==0?"":"Supply checks   ·   "+String.Join("  ·  ",risks);
         }
         public string NorthText {
-            get{return String.Format("North demand {0:N0}   ·   PNR builds {1:N0}   ·   South supplies {2:N0}   ·   Remaining shortage {3:N0}",North.Sum(),PnrBuilt.Sum(),Transfer,NorthShort);}
+            get{return String.Format("North demand {0:N0}   ·   PNR builds {1:N0}   ·   {2}   ·   Remaining shortfall {3:N0}",North.Sum(),PnrBuilt.Sum(),Direction(3),NorthShort);}
         }
         public string SouthText {
             get{return String.Format("H1 {0:N0} + Ennore {1:N0} capacity   ·   {2:N0} for South   ·   {3:N0} surplus after transfer",H1,Ennore,SouthBuilt.Sum(),SouthSpare);}

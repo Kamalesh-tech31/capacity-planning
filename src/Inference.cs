@@ -5,13 +5,13 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 
 public partial class Planner {
-    UniformGrid overviewBalance;
     readonly Button[] inferenceActions=new Button[15];
     bool inferenceEntry,returnToInference;
 
     sealed class CapacityAdvice {
         public ResourceValue Current,Other;
         public int Shift,OtherShift,OtherTransfer,NorthImpact;
+        public decimal PeerImpact;
         public decimal Target {get{return Current.Cap+Current.Short;}}
         public decimal Reduction {get{return Current.Short-Other.Short;}}
         public string Unit {get{return Current.Key==5||Current.Key==6?"A6-equivalent slots":"engines";}}
@@ -23,27 +23,27 @@ public partial class Planner {
                 return Current.Surplus>0?"Surplus":"Fully utilized";
             }
         }
-        public string Tone {get{return Current.Unknown?"#FFCF78":Current.Short>0?"#FFAAA1":Current.Surplus>0?"#83EDCA":"#D2E7FF";}}
+        public string Tone {get{return Current.Unknown?"#C3D9EE":Current.Short>0?(Tier(Current.Gap,Current.Cap)==1?"#FFDA78":"#FFAAA1"):Current.Surplus>0?"#83EDCA":"#D2E7FF";}}
         public string Action(){
             var v=Current;
             string u=" "+Unit;
             bool external=v.Key==11||v.Key==12||v.Key==14;
             string site=external?"supplier":v.Key==4?"combined H1 and Ennore":v.Key==3?"PNR":"line";
             if(v.Unknown)return v.Need==0?"No H2 orders this month. Confirm the supplier limit before estimating surplus.":
-                "Confirm whether the supplier can provide "+Num(v.Need)+u+" this month. The shortage cannot be estimated without a limit.";
+                "Confirm whether the supplier can provide "+Num(v.Need)+u+" this month. The shortfall cannot be estimated without a limit.";
             if(v.Short>0){
                 string raise="Enhance "+site+(v.Key==3?" Capacity":" capacity")+" by "+Num(v.Short)+u+" this month, from "+Num(v.Cap)+" to "+Num(Target)+".";
                 if(Other==null||Reduction<=0)return raise;
                 string option="At "+OtherShift+"S, "+site+" capacity rises to "+Num(Other.Cap)+". ";
                 if(Other.Short==0)return "Enhance "+site+(v.Key==3?" Capacity":" capacity")+" by at least "+Num(v.Short)+u+" to reach "+Num(Target)+". "+option+"This covers demand"+(Other.Surplus>0?" with a surplus of "+Num(Other.Surplus)+u:"")+". No further increase is required.";
-                return raise+" Alternatively, "+OtherShift+"S reduces the shortage by "+Num(Reduction)+u+". Add "+Num(Other.Short)+u+" beyond the "+OtherShift+"S limit of "+Num(Other.Cap)+" to reach "+Num(Other.Cap+Other.Short)+".";
+                return raise+" Alternatively, "+OtherShift+"S reduces the shortfall by "+Num(Reduction)+u+". Add "+Num(Other.Short)+u+" beyond the "+OtherShift+"S limit of "+Num(Other.Cap)+" to reach "+Num(Other.Cap+Other.Short)+".";
             }
-            if(v.Key==4&&NorthImpact<0)return "South demand is covered. At 3S, South could send "+Num(OtherTransfer)+" engines to North, reducing North’s shortage by "+Num(-NorthImpact)+".";
+            if(v.Key==4&&NorthImpact<0)return "South demand is covered. At 3S, South could send "+Num(OtherTransfer)+" engines to North, reducing North’s shortfall by "+Num(-NorthImpact)+".";
             if(v.Need==0&&v.Support==0)return "No additional capacity is required this month.";
             if(Other!=null&&Shift==3&&Other.Cap<v.Cap){
-                if(Other.Short>0)return "Keep 3S. At 2S, this line would have a shortage of "+Num(Other.Short)+u+".";
-                if(NorthImpact>0)return "Keep 3S to protect North supply. At 2S, North’s shortage would rise by "+Num(NorthImpact)+" engines.";
-                return "2S also covers demand at "+Num(Other.Cap)+u+(v.Key==3?" with "+Num(OtherTransfer)+" from South":"")+
+                if(Other.Short>0)return "Keep 3S. At 2S, this line would have a shortfall of "+Num(Other.Short)+u+".";
+                if(PeerImpact>0)return "Keep 3 Shifts. At 2 Shifts the other region’s shortfall would rise by "+Num(PeerImpact)+u+".";
+                return "2S also covers demand at "+Num(Other.Cap)+u+(v.Key==3&&OtherTransfer>0?" with "+Num(OtherTransfer)+" from South":"")+
                     (Other.Surplus>0?", leaving a surplus of "+Num(Other.Surplus)+u:". It uses the full limit")+".";
             }
             return v.Surplus>0?"No increase required. This line can accept another "+Num(v.Surplus)+u+" this month.":"Demand is covered at the current limit. No surplus remains.";
@@ -56,9 +56,13 @@ public partial class Planner {
         var schedule=(int[])shifts.Clone();
         advice.Shift=schedule[index];advice.OtherShift=5-advice.Shift;
         schedule[index]=advice.OtherShift;
-        var alternative=new MonthPlan(Adjusted(raw),true,orders,schedule,plan.Month);
+        var alternative=new MonthPlan(Adjusted(raw,plan.Month),true,orders,schedule,plan.Month);
         advice.Other=ResourceAt(k,raw,alternative);
         advice.OtherTransfer=alternative.Transfer;
+        if(k>=3&&k<=6){
+            int peer=k<=4?7-k:11-k;
+            advice.PeerImpact=Math.Max(0,-alternative.Lines[peer].Gap)-Math.Max(0,-plan.Lines[peer].Gap);
+        }
         if(k==4)advice.NorthImpact=alternative.NorthShort-plan.NorthShort;
         return advice;
     }
@@ -86,22 +90,41 @@ public partial class Planner {
         for(int i=0;i<headings.Length;i++){
             var cell=new StackPanel{Margin=new Thickness(0,4,6,4)};
             cell.Children.Add(Label(headings[i],13,"#C3D9EE",true));
-            cell.Children.Add(Strong(amounts[i],23,colors[i]??"White"));
+            var value=Strong(amounts[i],22,colors[i]??"White");value.TextAlignment=TextAlignment.Right;cell.Children.Add(value);
             row.Children.Add(cell);
         }
         body.Children.Add(row);return row;
     }
+    const string TrafficLegend="Surplus / balanced   ·   0–10% Shortfall   ·   >10% Shortfall";
+    static int Tier(decimal gap,decimal capacity){return capacity<0?3:gap>=0?0:gap>=-0.10m*capacity?1:2;}
+    static string Tone(decimal gap,decimal capacity){return new[]{Forest,"#825300",Scarlet,Muted}[Tier(gap,capacity)];}
+    static string Shade(decimal gap,decimal capacity){return new[]{"#DAF5E8","#FFF0B5","#FFE1E1","#EDF1F5"}[Tier(gap,capacity)];}
+    static string Signed(decimal n){return n.ToString("+#,##0;-#,##0;0");}
+    static string Balance(decimal n){return n==0?"Balanced":(n<0?"Shortfall ":"Surplus ")+Num(Math.Abs(n));}
+    static Border Pill(string title,decimal gap,decimal cap){
+        return new Border{CornerRadius=new CornerRadius(12),Margin=new Thickness(0,4,8,4),Padding=new Thickness(11,5,11,5),
+            Background=Ink(Shade(gap,cap)),Child=Label(cap<0?"Capacity unavailable":title+Balance(gap),13,Tone(gap,cap),true)};
+    }
+    void Outcome(StackPanel body,PointValue v,string shift,string route){
+        var pills=new WrapPanel{Margin=new Thickness(0,9,0,4)};
+        pills.Children.Add(Pill("Before IUT   ",v.Cap-v.Need,v.Cap));
+        if(v.Cap>=0)pills.Children.Add(Pill("Net   ",v.Cap+v.Support-v.Need,v.Cap));
+        body.Children.Add(pills);
+        if(v.Cap<0)return;
+        AdviceNumbers(body,new[]{"Service Demand","Active capacity  "+shift,"IUT in / out","Utilization"},
+            new[]{Num(v.Need),Num(v.Cap),Signed(v.Support),v.Util},new string[]{null,null,"#FFCE75",null});
+        var track=new Grid{Height=6,Margin=new Thickness(0,3,0,8),Background=Ink("#385A7C")};
+        decimal scale=Math.Max(1,Math.Max(v.Cap,v.Need));
+        foreach(decimal n in new[]{v.Need,scale-v.Need})track.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength((double)n,GridUnitType.Star)});
+        track.Children.Add(new Border{Background=Ink(Shade(v.Cap+v.Support-v.Need,v.Cap)),CornerRadius=new CornerRadius(3)});
+        body.Children.Add(track);
+        if(route!="")body.Children.Add(Label(route,14,"#FFCE75",true));
+        body.Children.Add(Label(TrafficLegend,12,"#C3D9EE"));
+    }
     void TransferSummary(StackPanel body,MonthPlan plan){
-        body.Children.Add(Strong("H assembly · South → North   /   Internal Unit Transfer (IUT) · engines",14,"#BED8F4"));
-        int south=plan.H1+plan.Ennore-plan.South.Sum();
-        var grid=AdviceNumbers(body,new[]{"North Shortfall","South Surplus before IUT","IUT","North shortfall post IUT"},
-            new[]{Num(plan.BaseShort),Num(Math.Max(0,south)),Num(plan.Transfer),Num(plan.NorthShort)},
-            new string[]{null,"#83EDCA","#FFCE75",plan.NorthShort>0?"#FFAAA1":"#83EDCA"});
-        if(tab==0)overviewBalance=grid;
-        string reason="PNR covers "+Num(plan.PnrBuilt.Sum())+" of "+Num(plan.North.Sum())+" North orders. H1 and Ennore cover "+Num(plan.SouthBuilt.Sum())+" of "+Num(plan.South.Sum())+" South orders. "+
-            (south<0?"South has a local shortfall of "+Num(-south)+" engines, so it cannot supply North.":plan.BaseShort==0?"North requires no support.":south==0?"South has no surplus to send.":"South sends "+Num(plan.Transfer)+" to North.")+
-            (south>=0?" South’s remaining surplus is "+Num(plan.SouthSpare)+".":"");
-        body.Children.Add(Label(reason,14,"#D6E7F7"));
+        int south=plan.H1+plan.Ennore;
+        body.Children.Add(Strong("H-Series   /   "+plan.Direction(3),15,"#FFCE75"));
+        body.Children.Add(Label("North   "+Balance(plan.Lines[3].Gap)+"     /     South   "+Balance(plan.Lines[4].Gap)+"     /     H1 + Ennore   "+Num(south),14,"#D6E7F7"));
     }
     void MachiningSummary(StackPanel body,ResourceValue v){
         body.Children.Add(Label("Current Capacity -> Actual Needed",14,"#BED8F4",true));
@@ -113,12 +136,13 @@ public partial class Planner {
     }
     void RenderInference(Border host,int[] raw,MonthPlan plan,int k,ResourceValue baselineValue=null){
         var advice=AssessLine(raw,plan,k);var v=advice.Current;
-        var x=Adjusted(raw);
-        string shift=v.Unknown?"Limit missing":advice.Shift==0?"Fixed limit":advice.Shift+"S";
+        var x=Adjusted(raw,plan.Month);
+        string shift=v.Unknown?"Limit missing":ShiftLabel(k,plan.Month);
         bool h=k==3||k==4;
         bool machining=processes[1].Contains(k);
         var body=AdvicePanel(host,"Capacity analysis outcome",
             LineTitle(k)+"   /   "+months[plan.Month]+"   /   "+shift+"   /   "+advice.Unit);
+        Outcome(body,At(raw,plan,k),shift,k==5||k==6?plan.Direction(k)+"   ·   Counterpart "+Balance(plan.Lines[11-k].Gap)+" slots":"");
         string reason;
         if(h){
             body.Children.Add(Label("PNR capacity "+Num(plan.Pnr)+"   /   H1 + Ennore capacity "+Num(plan.H1+plan.Ennore)+" engines",14,"#D6E7F7"));
@@ -145,14 +169,14 @@ public partial class Planner {
     }
     void RenderGroupInference(Border host,int[] raw,MonthPlan plan,ResourceValue[] lines){
         var body=AdvicePanel(host,"Capacity analysis outcome",reportTitles[breakTab]+"   /   "+months[plan.Month]);
-        body.Children.Add(Label("Each recommendation applies to one line at a time. Surplus and shortages are shown separately.",14,"#C3D9EE"));
+        body.Children.Add(Label("Each recommendation applies to one line at a time. Surplus and shortfalls are shown separately.",14,"#C3D9EE"));
         foreach(var line in lines){
             var advice=AssessLine(raw,plan,line.Key);
             body.Children.Add(new Border{Height=1,Background=Ink("#325573"),Margin=new Thickness(0,9,0,7)});
             var heading=new WrapPanel();
             heading.Children.Add(Strong(LineTitle(line.Key)+"   ·   "+StatusText(line)+"     ",15,advice.Tone));
             heading.Children.Add(AdviceLink(line.Key,advice));body.Children.Add(heading);
-            string shift=advice.Shift==0?(line.Unknown?"Limit missing":"Fixed limit"):advice.Shift+"S";
+            string shift=ShiftLabel(line.Key,plan.Month);
             if(processes[1].Contains(line.Key)){
                 body.Children.Add(Label(shift,14,"#C3D9EE"));
                 MachiningSummary(body,line);
@@ -162,5 +186,6 @@ public partial class Planner {
             body.Children.Add(Label((processes[1].Contains(line.Key)&&line.Short>0?"In-house alternative · ":"")+advice.Action(),14,"White",true));
         }
         if(breakTab==1)TransferSummary(body,plan);
+        if(lines.Any(l=>l.Key==5||l.Key==6))body.Children.Add(Label(plan.Direction(5),14,"#FFCE75",true));
     }
 }
