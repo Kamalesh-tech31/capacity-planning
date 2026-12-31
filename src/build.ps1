@@ -1,4 +1,4 @@
-param([switch]$Demo,[switch]$Preview,[switch]$CapacityPreview,[switch]$PreviewScroll)
+param([switch]$Demo,[switch]$Preview,[switch]$CapacityPreview,[switch]$PreviewScroll,[string]$WebOverview)
 $ErrorActionPreference = 'Stop'
 $f = "$env:windir\Microsoft.NET\Framework64\v4.0.30319"
 Push-Location $PSScriptRoot
@@ -12,6 +12,11 @@ try {
     if($Preview -and !$Demo){$options="/out:$dest\EnginePlanner-Breakdown.exe"}
     if($CapacityPreview -and !$Demo){$options="/out:$dest\EnginePlanner-Capacity.exe"}
     if($PreviewScroll -and !$Demo){$options="/out:$dest\EnginePlanner.exe"}
+    if($WebOverview){
+        $options=@("/out:$WebOverview\OverviewPreview.exe",'/main:OverviewPreview',
+            "/reference:$WebOverview\Microsoft.Web.WebView2.Core.dll","/reference:$WebOverview\Microsoft.Web.WebView2.Wpf.dll",
+            '/reference:System.Web.Extensions.dll','/resource:..\prototype\Overview.html,Overview.html','..\prototype\Overview.cs')
+    }
     # Embed only reviewed expressions from this exact build, never whole source files.
     $catalog = [IO.Path]::GetTempFileName()
     $files = @{}
