@@ -65,6 +65,17 @@ class OverviewPreview {
                     core.Settings.AreDefaultContextMenusEnabled=false;
                     core.Settings.IsWebMessageEnabled=false;
                     core.Settings.AreHostObjectsAllowed=false;
+                    var errors=new System.Collections.Generic.List<string>();
+                    if(args.Contains("--check")){
+                        foreach(var name in new[]{"Runtime.exceptionThrown","Log.entryAdded","Network.requestWillBeSent"})
+                            core.GetDevToolsProtocolEventReceiver(name).DevToolsProtocolEventReceived+=(sender,ev)=>{
+                                var message=ev.ParameterObjectAsJson;
+                                if(name=="Runtime.exceptionThrown"||message.Contains("\"level\":\"error\"")||
+                                    (name=="Network.requestWillBeSent"&&message.Contains("\"url\":\"http")))
+                                    errors.Add(message.Substring(0,Math.Min(message.Length,300)));
+                            };
+                        foreach(var domain in new[]{"Runtime","Log","Network"})await core.CallDevToolsProtocolMethodAsync(domain+".enable","{}");
+                    }
                     core.NewWindowRequested+=(s,e)=>e.Handled=true;
                     // NavigateToString uses a runtime-generated URI. Only allow our first document.
                     bool initial=true;
@@ -75,18 +86,42 @@ class OverviewPreview {
                                 throw new Exception("The offline overview could not render. "+e.WebErrorStatus);
                             if(args.Contains("--check")){
                                 if(await core.ExecuteScriptAsync("checkOverview()")!="true")throw new Exception("Overview check failed.");
-                                await System.Threading.Tasks.Task.Delay(350);
+                                await System.Threading.Tasks.Task.Delay(500);
                                 using(var file=File.Create("overview-preview.png"))await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,file);
+                                if(args.Contains("--gallery"))await CaptureGallery(core);
+                                if(errors.Count>0)throw new Exception(String.Join(Environment.NewLine,errors));
                                 app.Shutdown(0);
                             }
                         }catch(Exception ex){Fail(app,args,ex);}
                     };
                     using(var reader=new StreamReader(typeof(OverviewPreview).Assembly.GetManifestResourceStream("Overview.html")))
-                        core.NavigateToString(reader.ReadToEnd().Replace("/*PLAN*/",Planner.PreviewJson()));
+                    {
+                        var html=reader.ReadToEnd().Replace("/*PLAN*/",Planner.PreviewJson());
+                        if(args.Contains("--check"))File.WriteAllText("Capacity-Studio.html",html);
+                        core.NavigateToString(html);
+                    }
                 }catch(Exception ex){Fail(app,args,ex);}
             };
             return app.Run(window);
         }catch(Exception ex){Fail(null,args,ex);return 1;}
+    }
+    static async System.Threading.Tasks.Task CaptureGallery(CoreWebView2 core){
+        var json=new JavaScriptSerializer{MaxJsonLength=16000000};
+        foreach(int width in new[]{1440,1280,1024,768,390,320}){
+            await core.CallDevToolsProtocolMethodAsync("Emulation.setDeviceMetricsOverride",
+                json.Serialize(new{width,height=width<800?1400:width==1280?720:930,deviceScaleFactor=1,mobile=false}));
+            await System.Threading.Tasks.Task.Delay(160);
+            foreach(int chart in width==1440?new[]{0,1,2,3,4,5,6,7,8,9,10,11,-2}:new[]{0}){
+                var ok=await core.ExecuteScriptAsync("if(document.documentElement.classList.contains('light')!=="+(chart==4||chart==-2?"false":"true")+")$('theme').click();"+
+                    "if(document.body.classList.contains('present')!=="+(chart==-2?"true":"false")+")$('present').click();"+
+                    "window.scrollTo(0,0);show("+Math.Max(0,chart)+");"+
+                    "document.documentElement.scrollWidth<=innerWidth && !/NaN|undefined|Infinity/.test(document.getElementById('plot').innerHTML)");
+                if(ok!="true")throw new Exception("Layout check failed at "+width+" / "+chart);
+                await System.Threading.Tasks.Task.Delay(480);
+                var shot=await core.CallDevToolsProtocolMethodAsync("Page.captureScreenshot","{}");
+                File.WriteAllBytes("studio-"+width+"-"+chart+".png",Convert.FromBase64String(json.Deserialize<System.Collections.Generic.Dictionary<string,string>>(shot)["data"]));
+            }
+        }
     }
     static void Fail(Application app,string[] args,Exception ex){
         if(args.Contains("--check"))File.WriteAllText("overview-error.txt",ex.ToString());
