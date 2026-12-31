@@ -79,14 +79,16 @@ public partial class Planner {
     void BuildRules(){
         var page=Ui<StackPanel>("Rules");page.Children.Clear();
         var top=new WrapPanel();page.Children.Add(top);
+        AuditHeader(page,top);
         var back=RuleLink(top,"← Back",BackFromRules);back.VerticalAlignment=VerticalAlignment.Bottom;
         if(source!=null&&invalid<0){
-            var month=Choice(top,"Month",126,months,ruleMonth);
+            var month=traceMonth=Choice(top,"Month",126,months,ruleMonth);
             ruleResource=Choice(top,"Production line",225,Enumerable.Range(0,15).Select(LineTitle).ToArray(),ruleLine);
-            month.SelectionChanged+=delegate{ruleMonth=month.SelectedIndex;DrawRule();};
+            month.SelectionChanged+=delegate{ruleMonth=month.SelectedIndex;if(!auditing)inspected=null;DrawRule();};
             ruleResource.SelectionChanged+=delegate{
                 ruleLine=ruleResource.SelectedIndex;
                 if(!Applies(selectedRule,ruleLine))selectedRule=RuleFor(ruleLine);
+                if(!auditing){picked=byId[FormulaFor(selectedRule,ruleLine)];inspected=null;}
                 FilterRules();DrawRule();
             };
         }
@@ -108,10 +110,11 @@ public partial class Planner {
         ruleSearch.TextChanged+=delegate{FilterRules();};
         rulePicker.SelectionChanged+=delegate{if(rulePicker.SelectedItem!=null&&rulePicker.SelectedItem!=library[selectedRule])ChooseRule(Array.IndexOf(library,rulePicker.SelectedItem));};
         LayoutRules(Ui<StackPanel>("Page").ActualWidth);
-        back.Loaded+=delegate{if(tab==5)back.Focus();};
+        AuditTab(fromAction?1:0);
+        back.Loaded+=delegate{if(tab==5&&auditMode==1)back.Focus();};
     }
     void LayoutRules(double width){
-        compactRules=width<830;
+        compactRules=width<830;DrawRegister();
         ruleLayout.ColumnDefinitions[0].Width=compactRules?new GridLength(1,GridUnitType.Star):new GridLength(238);
         ruleLayout.ColumnDefinitions[1].Width=compactRules?new GridLength(0):new GridLength(1,GridUnitType.Star);
         Grid.SetColumn(ruleBody,compactRules?0:1);Grid.SetRow(ruleBody,compactRules?1:0);
@@ -121,7 +124,7 @@ public partial class Planner {
         return id==8?k>=3&&k<=6:id>=9&&id<=11?RuleFor(k)==id:true;
     }
     void ChooseRule(int id){
-        selectedRule=id;
+        selectedRule=id;picked=byId[FormulaFor(id,ruleLine)];inspected=null;
         if(source!=null&&invalid<0&&!Applies(id,ruleLine)){
             int match=Enumerable.Range(0,15).First(k=>Applies(id,k));
             ruleResource.SelectedIndex=match;
@@ -162,6 +165,7 @@ public partial class Planner {
     static string Quantity(decimal n){return n<0?"Unavailable":Num(n);}
     static string SumText(IEnumerable<int> parts){return String.Join(" + ",parts.Select(n=>Num(n)));}
     void DrawRule(){
+        DrawInspection();
         var body=ruleBody;body.Children.Clear();
         int k=ruleLine,m=ruleMonth,id=selectedRule;
         var def=library[id];
@@ -182,7 +186,7 @@ public partial class Planner {
         bool h=k==3||k==4,a=k==5||k==6,unknown=v.Cap<0;
         string unit=a?"A6-equivalent slots":"engines";
         string shift=k==14?(unknown?"Unknown limit":"Fixed limit"):ShiftLabel(k,m);
-        string coverage=unknown||v.Need==0?"—":(v.Cover/v.Need).ToString("0.#%");
+        string coverage=unknown?"—":CoverageText(v);
         string assigned=Num(k==14?v.Need:p.Lines[k].demand);
         string total=Num(AutoTotal(x)+Lcv(x)+Psb(x));
         string[] answers={Num(v.Original),Quantity(v.Cap),Num(v.Cover),v.Util,Num(v.Spare),Num(v.Short),total,total,Num(v.Need),Num(p.Transfer),Num(v.Need),Num(v.Need),coverage,assigned};
@@ -191,6 +195,11 @@ public partial class Planner {
         header.Children.Add(Label(answer+resultUnit,25,"White",true));
         header.Children.Add(Label(months[m]+"   /   "+LineTitle(k)+"   /   "+shift+"   /   "+ScenarioTitle,14,"#C6E1FF"));
         header.Children.Add(Label(def.Text,14,"White"));
+        if(picked!=null&&picked.Id!=FormulaFor(selectedRule,k)){
+            header.Children.Clear();
+            header.Children.Add(Strong("Line context   /   "+LineTitle(k),18,"White"));
+            header.Children.Add(Label(months[m]+"   /   "+shift+"   /   "+unit,14,"White"));
+        }
         if(loadedVersion!=RuleVersion)body.Children.Add(Label("Recalculated with "+RuleVersion+". Saved rule version "+(loadedVersion??"unavailable")+".",14,Warn,true));
         var flow=new WrapPanel{Margin=new Thickness(4,7,0,7)};
         body.Children.Add(flow);
@@ -276,7 +285,7 @@ public partial class Planner {
             step("Utilization",need+" / "+cap+" × 100",v.Util,"Installed limit");
             step("Coverage",Num(v.Cover)+" / "+need+" × 100",coverage,"Local demand");
         }
-        body.Children.Add(Label("Used in",17,Navy,true));
+        body.Children.Add(Label("Related line views",17,Navy,true));
         var links=new WrapPanel();body.Children.Add(links);
         if(k!=14)RuleLink(links,"Overview · "+(id<6?def.Title:"line"),delegate{OpenLine(k,m);metricButtons[id<6?id:0].Focus();});
         RuleLink(links,"Breakdown",delegate{
@@ -301,7 +310,7 @@ public partial class Planner {
         SelectEditor(i==27||i==28?3:demandFields.Contains(i)?0:line==14||line==11||line==12?3:groupKeys[4].Contains(line)?2:1);
         inputs[i].Focus();
     }
-    const string RuleVersion="FY27.1",NoReference="Source reference unavailable for this revision.";
+    const string RuleVersion="FY27.2",NoReference="Source reference unavailable for this revision.";
     string loadedVersion=RuleVersion,baselineVersion=RuleVersion;
     XElement baseEvidence=new XElement("evidence"),scenarioEvidence;
     XElement ActiveEvidence {get{return scenarioEvidence??baseEvidence;}}
@@ -331,6 +340,7 @@ public partial class Planner {
             }
             if(item!=null)result.Add(item);
         }
+        if(!updating(0))result.Add(baseEvidence.Elements("ppt"));
         return result;
     }
     XElement DraftEvidence(CapacityDraft draft,int[][] rows){
@@ -345,13 +355,15 @@ public partial class Planner {
                 at+=" · floor(2S × 1.4) from "+row.RefTwo+" · original 2S "+row.OriginalTwo;
                 original=new DraftItem{Linked=true,Two=row.OriginalTwo}.ThreeValue;
             }else at+=String.IsNullOrEmpty(original)?" · omitted":" · explicit limit";
-            return EvidenceItem(m,i,draft.FileName,at,String.IsNullOrEmpty(original)?"blank":original,rows[m][i]);
+            var item=EvidenceItem(m,i,draft.FileName,at,String.IsNullOrEmpty(original)?"blank":linked?original:two?row.OriginalTwo:row.OriginalThree,rows[m][i]);
+            if(!linked&&!String.IsNullOrEmpty(original))item.SetAttributeValue("raw",original);
+            return item;
         },i=>!demandFields.Contains(i));
     }
     XElement ImportEvidence(int[][] rows,string file,bool capacity,bool full){
         Func<int,bool> updating=i=>full||capacity!=demandFields.Contains(i);
         bool deck=importTrace.ContainsKey("Summary/GRANDTOTAL");
-        return MergeEvidence((m,i)=>{
+        var evidence=MergeEvidence((m,i)=>{
             if(!updating(i))return null;
             string key=deck&&demandFields.Contains(i)?deckIds[Array.IndexOf(demandFields,i)]:i.ToString();
             string at;
@@ -363,6 +375,8 @@ public partial class Planner {
             int parsed=(parsedInputs??rows)[m][i];
             return EvidenceItem(m,i,file,at,parsed<0?"blank":parsed.ToString(),rows[m][i]);
         },updating);
+        if(deck&&!capacity)evidence.Add(importTrace.Where(t=>t.Key.StartsWith("#")).Select(t=>XElement.Parse(t.Value)));
+        return evidence;
     }
     void ShowEvidence(int[] raw,int[] x,Limit[] relevant){
         var details=new StackPanel();
@@ -370,9 +384,7 @@ public partial class Planner {
         details.Children.Add(Label("Calculated with "+RuleVersion+(loadedVersion==RuleVersion?"":" · saved rule version "+(loadedVersion??"unavailable")),14,Muted));
         var entries=ActiveEvidence.Elements("input").Where(e=>(int)e.Attribute("month")==ruleMonth).ToDictionary(e=>(int)e.Attribute("field"));
         if(entries.Count==0)details.Children.Add(Label(NoReference,14,Warn));
-        var routed=new[]{new[]{4,24},new[]{1,7},new[]{2},new[]{0,1,2},new[]{0,1,2},new[]{3,4,24},new[]{3,4,24},
-            new[]{16,25},new[]{16,25},new[]{17,26,44},new[]{17,26,44},new[]{0,6},new[]{3},new[]{5,6,7},new[]{5}};
-        var contributions=routed[ruleLine];
+        var contributions=routes[ruleLine];
         foreach(int i in relevant.SelectMany(l=>new[]{l.Two,l.Three}).Where(i=>i>=0).Concat(contributions).Concat(demandFields.Except(contributions))){
             bool demand=demandFields.Contains(i);
             string group=demand?DemandGroup(i):"Limit";

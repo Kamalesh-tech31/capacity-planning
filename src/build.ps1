@@ -12,6 +12,25 @@ try {
     if($Preview -and !$Demo){$options="/out:$dest\EnginePlanner-Breakdown.exe"}
     if($CapacityPreview -and !$Demo){$options="/out:$dest\EnginePlanner-Capacity.exe"}
     if($PreviewScroll -and !$Demo){$options="/out:$dest\EnginePlanner.exe"}
-    & "$f\csc.exe" /nologo /platform:x86 /target:winexe $options /codepage:65001 "/lib:$f\WPF" /reference:PresentationCore.dll,PresentationFramework.dll,WindowsBase.dll,System.Xaml.dll,System.IO.Compression.dll,System.Xml.Linq.dll,System.Data.dll /resource:Dashboard.xaml,Dashboard.xaml Planner.cs Dashboard.cs Charts.cs Monthly.cs Workspace.cs Imports.cs Review.cs Scenario.cs History.cs Mapping.cs Breakdown.cs Capacity.cs LogicRules.cs
+    # Embed only reviewed expressions from this exact build, never whole source files.
+    $catalog = [IO.Path]::GetTempFileName()
+    $files = @{}
+    $records = foreach ($line in Get-Content -Encoding UTF8 Formulas.txt) {
+        $parts = $line.Trim().Split('|')
+        $method,$anchor = $parts[3].Split(':',2)
+        $file = $method.Split('.')[0]+'.cs'
+        if (!$files.ContainsKey($file)) { $files[$file] = Get-Content -Encoding UTF8 $file }
+        $code = $files[$file]
+        $index = 0
+        while ($index -lt $code.Length -and !$code[$index].Contains($anchor)) { $index++ }
+        if ($index -eq $code.Length -or $parts.Length -ne 7) { throw "Check formula $($parts[0]) in $file ($anchor)" }
+        $parts[3] = "$file L$($index+1) / "+$method.Substring($method.IndexOf('.')+1)
+        ($parts -join '|')+'|'+$code[$index].Trim()
+    }
+    Set-Content -LiteralPath $catalog -Value $records -Encoding UTF8
+    & "$f\csc.exe" "/resource:$catalog,FormulaCatalog" /nologo /platform:x86 /target:winexe $options /codepage:65001 "/lib:$f\WPF" /reference:PresentationCore.dll,PresentationFramework.dll,WindowsBase.dll,System.Xaml.dll,System.IO.Compression.dll,System.Xml.Linq.dll,System.Data.dll /resource:Dashboard.xaml,Dashboard.xaml Planner.cs Dashboard.cs Charts.cs Monthly.cs Workspace.cs Imports.cs Review.cs Scenario.cs History.cs Mapping.cs Breakdown.cs Capacity.cs LogicRules.cs Audit.cs AuditView.cs AuditExport.cs
     if ($LASTEXITCODE) { throw "Compilation failed" }
-} finally { Pop-Location }
+} finally {
+    if ($catalog) { Remove-Item -LiteralPath $catalog -ErrorAction SilentlyContinue }
+    Pop-Location
+}

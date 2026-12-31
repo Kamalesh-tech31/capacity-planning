@@ -14,8 +14,9 @@ public partial class Planner {
     string trialTitle="Working plan",revision="";
     string testArchive=null;
     string scenarioDemand,scenarioCapacity;
+    int legacyShift;
     void RestoreSource(){
-        scenarioEvidence=null;scenarioValues=null;loadedVersion=baselineVersion;scenarioDemand=scenarioCapacity=null;
+        legacyShift=0;scenarioEvidence=null;scenarioValues=null;loadedVersion=baselineVersion;scenarioDemand=scenarioCapacity=null;
         Txt("Source").Text="Demand   "+demandName+"     /     Capacity   "+Path.GetFileName(book);
         Txt("InputNote").Text=inputNote;
     }
@@ -115,6 +116,7 @@ public partial class Planner {
         int line=(int)entry.Attribute("line"),month=(int)entry.Attribute("month"),engine=(int)entry.Attribute("engine"),view=(int)entry.Attribute("view");
         if(line<0||line>=resources.Length||month<0||month>=12||view<0||view>1||engine<0||engine>(engines[line].Contains(",")?engines[line].Split(',').Length:0))throw new InvalidDataException("Unknown saved scope.");
         shifts=SavedSchedule(entry);
+        legacyShift=entry.Element("shifts")==null?shift:0;
         scenarioEvidence=entry.Element("evidence")??new XElement("evidence");
         loadedVersion=(string)entry.Attribute("rules");
         scenarioValues=working?null:data;

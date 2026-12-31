@@ -68,6 +68,7 @@ public partial class Planner {
         Ui<Viewbox>("CapacityIcon").Child=ReportIcon(ready?8:3,ready?Forest:Ocean,32);
         Ui<Viewbox>("DemandIcon").Child=ReportIcon(5,ready?Ocean:Muted,32);
     }
+    static decimal AnnualizedLimit(int limit){return limit*12m;}
     sealed class DraftItem {
         public string Name,Plant,Shift,Two,Three,OriginalTwo,OriginalThree;
         public bool Removed,Linked;
@@ -322,8 +323,8 @@ public partial class Planner {
                 if(b!=null)b.IsEnabled=show&&!row.Removed;
                 remove.IsEnabled=show;remove.Content=row.Removed?"Undo":"Skip";
                 if(third!=null)third.Text=ok?Num(int.Parse(row.ThreeValue)):"—";
-                year2.Text=ok&&row.Two!=""?Num(int.Parse(row.Two)*12m):"—";
-                year3.Text=ok&&row.ThreeValue!=""?Num(int.Parse(row.ThreeValue)*12m):"—";
+                year2.Text=ok&&row.Two!=""?Num(AnnualizedLimit(int.Parse(row.Two))):"—";
+                year3.Text=ok&&row.ThreeValue!=""?Num(AnnualizedLimit(int.Parse(row.ThreeValue))):"—";
                 status.Text=row.Removed?"Skipped":problem??row.Note();
                 status.Foreground=Ink(row.Removed?Muted:problem!=null?Scarlet:row.Note()=="Edited"?Ocean:Forest);
                 bg.Background=Ink(row.Removed?"#E9EFF5":problem!=null?"#FFF0F2":n%2==1?"#F5F9FF":"White");

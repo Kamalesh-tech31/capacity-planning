@@ -22,11 +22,11 @@ public partial class Planner {
         return AShare(x[4]+x[24],north)+Slots(AShare(x[3],north),north?124:142);
     }
     sealed class AAllocation {
-        public readonly int A4,A6,Built4,Built6;
+        public readonly int A4,A6,Built4,Built6,Reserved;
         public AAllocation(int[] x,bool north,int available,bool first){
             int factor=north?124:142;
             A4=AShare(x[3],north); A6=AShare(x[4]+x[24],north);
-            int reserved=first?0:Math.Min(A6,available);
+            int reserved=Reserved=first?0:Math.Min(A6,available);
             Built4=Math.Min(A4,(available-reserved)*factor/100);
             Built6=Math.Min(A6,available-Slots(Built4,factor));
         }

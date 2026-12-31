@@ -89,6 +89,11 @@ public partial class Planner {
         var output=CopyPlan(original,true);
         XNamespace a="http://schemas.openxmlformats.org/drawingml/2006/main";
         var data=new Dictionary<string,int[]>();
+        var components=new Dictionary<string,List<int[]>>();
+        Action<string,string,int,int,int[]> capture=(rule,label,m,actual,parts)=>{
+            if(trace!=null)trace["#"+trace.Count]=new XElement("ppt",new XAttribute("rule",rule),
+                new XAttribute("ref",label),new XAttribute("month",m),new XAttribute("actual",actual),String.Join(",",parts)).ToString();
+        };
         var seen=new HashSet<string>();
         string area="";
         using(var stream=File.OpenRead(file))
@@ -124,6 +129,9 @@ public partial class Planner {
                         else if(id!="PSB/ZD30"&&!knownRows.Contains(id))throw new InvalidDataException("New engine or extra row at "+at+" — "+cells[0]+". Review the source before importing.");
                         int[] values=columns.Select((c,m)=>Units(cells[c],at+" "+months[m])).ToArray();
                         if(values.Sum()!=Units(cells[13],at+" FY"))throw new InvalidDataException("Annual total mismatch at "+at+" ("+cells[0]+").");
+                        capture("IMP05",at+" · "+cells[0],-1,Units(cells[13],at),values);
+                        if(!components.ContainsKey(id))components[id]=new List<int[]>();
+                        components[id].Add(values);
                         if(trace!=null)for(int m=0;m<12;m++){
                             string key=id+"@"+m;
                             trace[key]=(trace.ContainsKey(key)?trace[key]+" + ":"")+cells[0]+" ("+at+") "+Num(values[m]);
@@ -154,6 +162,17 @@ public partial class Planner {
             check("Summary/H2",x[5]);check("Summary/H4",x[0]+x[6]);check("Summary/H6",x[1]+x[2]+x[7]);
             check("Summary/A4",x[3]);check("Summary/A6",x[4]+x[24]);
             check("Summary/GRANDTOTAL",Lcv(x)+AutoTotal(x)+Psb(x)+x[27]);
+            foreach(var pair in components.Where(part=>part.Key.StartsWith("Variant/")))
+                capture("IMP03",pair.Key,m,v(pair.Key),pair.Value.Select(part=>part[m]).ToArray());
+            capture("IMP04","H6 2V",m,x[1],new[]{v("MHCV/H6TOTAL"),x[2]});
+            Action<string,int[]> verify=(key,parts)=>capture("VAL07",key,m,v(key),parts);
+            verify("MHCV/MHCVENGTOTALWOEV",x.Take(5).Concat(new[]{x[26]}).ToArray());
+            verify("LCV/LCVTOTALWOELCV",new[]{x[16],x[17]});
+            verify("PSB/TOTALPSBENGINE",new[]{x[5],x[6],x[7],x[24],x[25],x[44]});
+            verify("Summary/P15",new[]{x[16],x[25]});verify("Summary/ZD30",new[]{x[17],x[26],x[44]});
+            verify("Summary/H2",new[]{x[5]});verify("Summary/H4",new[]{x[0],x[6]});
+            verify("Summary/H6",new[]{x[1],x[2],x[7]});verify("Summary/A4",new[]{x[3]});verify("Summary/A6",new[]{x[4],x[24]});
+            verify("Summary/GRANDTOTAL",demandFields.Where(i=>i!=28).Select(i=>x[i]).ToArray());
         }
         return output;
     }

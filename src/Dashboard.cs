@@ -186,6 +186,11 @@ public partial class Planner {
         track.Children.Add(new Border{Background=Ink(color),CornerRadius=new CornerRadius(2)});
         row.Children.Add(track);chart.Children.Add(row);
     }
+    static ResourceValue TrialValue(MonthPlan p,int[] data,int key){
+        decimal sent=key==3?p.Transfer:key==4?-p.Transfer:0;
+        return key==14?new ResourceValue{Need=data[5],Cap=Math.Max(0,data[29]),Unknown=data[29]<0}:
+            new ResourceValue{Need=p.Lines[key].demand+sent,Cap=p.Lines[key].capacity,Support=sent};
+    }
     void DrawTrial(){
         if(source==null||period.SelectedIndex<0)return;
         Btn("ShowTrial").Content=Ui<ComboBox>("ImpactLine").SelectedIndex==14?"View breakdown":"View overview";
@@ -207,10 +212,7 @@ public partial class Planner {
         var data=new[]{orig,x};
         var values=new ResourceValue[2];
         for(int i=0;i<2;i++){
-            var p=plans[i];
-            decimal sent=key==3?p.Transfer:key==4?-p.Transfer:0;
-            values[i]=key==14?new ResourceValue{Need=data[i][5],Cap=Math.Max(0,data[i][29]),Unknown=data[i][29]<0}:
-                new ResourceValue{Need=p.Lines[key].demand+sent,Cap=p.Lines[key].capacity,Support=sent};
+            values[i]=TrialValue(plans[i],data[i],key);
         }
         var a=values[0];var b=values[1];
         bool small=Ui<StackPanel>("Page").ActualWidth<960;
@@ -275,7 +277,7 @@ public partial class Planner {
         ImportFile(dialog.FileName,capacity&&!full,full,true,dialog.FilterIndex==(capacity?2:4));
     }
     void Activate(int[][] demand,string file){
-        scenarioEvidence=null;scenarioValues=null;baselineVersion=loadedVersion=RuleVersion;scenarioDemand=scenarioCapacity=null;sample=demand;dirty=false;trialTitle="Working plan";baseline=CopyPlan(sample??source);
+        legacyShift=0;scenarioEvidence=null;scenarioValues=null;baselineVersion=loadedVersion=RuleVersion;scenarioDemand=scenarioCapacity=null;sample=demand;dirty=false;trialTitle="Working plan";baseline=CopyPlan(sample??source);
         CaptureSettings();SetGrowth(0);baseShifts=Schedule(3);shifts=Schedule(3);baseGrowth=0;
         Ui<CheckBox>("Filter").IsChecked=false;
         for(int m=0;m<12;m++)Reset(m);

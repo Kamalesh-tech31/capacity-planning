@@ -223,7 +223,7 @@ public partial class Planner {
         return value.Name+"\nDemand   "+Num(value.Need)+"\nCapacity   "+value.Capacity+"\nGap   "+value.Signed+"\nUtilization   "+value.Ratio;
     }
     Button LineAction(ResourceValue item,FrameworkElement content,string fill){
-        var button=new Button{Background=Ink(fill),Content=content,HorizontalContentAlignment=HorizontalAlignment.Stretch,
+        var button=new Button{Background=Ink(fill),Tag=item.Key,Content=content,HorizontalContentAlignment=HorizontalAlignment.Stretch,
             Padding=new Thickness(0),ToolTip=Readout(item),MinHeight=46};
         AutomationProperties.SetName(button,Readout(item));
         button.Click+=delegate{

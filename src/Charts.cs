@@ -84,6 +84,7 @@ public partial class Planner {
         Ring(v,when,key);Chart(year,m,key,rows);
         Table(current.Lines,key,m);
     }
+    static string CoverageText(PointValue v){return v.Need==0?"—":(v.Cover/v.Need).ToString("0.#%");}
     void Ring(PointValue v,string when,int key){
         decimal transfer=key==3?v.Sent:0;
         var amounts=new[]{v.Cover-transfer,transfer,v.Short};
@@ -91,7 +92,7 @@ public partial class Planner {
         string[] colors={Blue,Amber,Red};
         Txt("RingTitle").Text="Demand coverage";
         Txt("RingCaption").Text=when+"   ·   "+Num(v.Need)+" "+UnitsText;
-        Txt("Covered").Text=v.Need==0?"—":(v.Cover/v.Need).ToString("0.#%");
+        Txt("Covered").Text=CoverageText(v);
         var ring=Ui<Canvas>("Donut");ring.Children.Clear();
         ring.Children.Add(new Ellipse{Width=154,Height=154,StrokeThickness=20,Stroke=Ink("#EDF2F5")});
         var legend=Ui<StackPanel>("Shares");legend.Children.Clear();
@@ -248,9 +249,9 @@ public partial class Planner {
                 detail=new Popup{PlacementTarget=target,Placement=PlacementMode.Top,StaysOpen=false,AllowsTransparency=true,Child=ChartTip(title,summary,tone)};
                 detail.IsOpen=true;
             };
-            b.Margin=new Thickness(0,0,0,38);
+            b.Tag="month"+i;b.Margin=new Thickness(0,0,0,38);
             Grid.SetColumn(b,i%columns+1);Grid.SetRow(b,i/columns);plot.Children.Add(b);
-            var switcher=MonthSwitch(key,i,rows[i]);
+            var switcher=MonthSwitch(key,i,rows[i]);switcher.Tag="shift"+i;
             Grid.SetColumn(switcher,i%columns+1);Grid.SetRow(switcher,i/columns);plot.Children.Add(switcher);
         }
         // A common limit is a single horizontal rule. Never interpolate different monthly limits.
@@ -279,6 +280,7 @@ public partial class Planner {
         var x=Adjusted(ParseRow(edits[month]));
         if(x[29]<0)lines.Children.Add(Label("H2 bought outside   ·   "+Num(x[5])+" required   ·   Limit unspecified",14,Muted));
         else if(!only||x[5]>x[29])lines.Children.Add(Label("H2 bought outside   ·   "+Num(x[5])+" required   ·   "+Num(x[29])+" limit   ·   "+new Load(x[5],x[29]).Status,15,x[5]>x[29]?Warn:Green,true));
+        if(lines.Children.Count>0)((FrameworkElement)lines.Children[0]).Tag=14;
         if(only&&loads.All(v=>v.Gap>=0)){
             if(x[29]<0||x[5]<=x[29])lines.Children.Add(Label("No shortages against known limits this month.",16,Green,true));
             return;
@@ -307,7 +309,7 @@ public partial class Planner {
                 }
             }
             if(header){row.Margin=new Thickness(12,0,12,6);lines.Children.Add(row);continue;}
-            var btn=new Button{Content=row,Padding=new Thickness(10,4,10,4),Background=Ink(j==selected?Pale:"White"),HorizontalContentAlignment=HorizontalAlignment.Stretch};
+            var btn=new Button{Tag=j,Content=row,Padding=new Thickness(10,4,10,4),Background=Ink(j==selected?Pale:"White"),HorizontalContentAlignment=HorizontalAlignment.Stretch};
             AutomationProperties.SetName(btn,"Show "+values[0]+". Load "+values[1]+", capacity "+values[2]+", "+values[4]);
             btn.Click+=delegate{var line=resourceBox;line.SelectedIndex=index;Viewport.ScrollToTop();lineBox.Focus();};
             lines.Children.Add(btn);
