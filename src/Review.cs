@@ -13,7 +13,7 @@ public partial class Planner {
         var x=new int[fields.Length];
         for(int i=0;i<x.Length;i++){
             if(String.IsNullOrWhiteSpace(row[i])&&!demandFields.Contains(i)){x[i]=-1;continue;}
-            if(!Valid(row[i]))throw new InvalidDataException(fields[i]+" needs whole units from 0 to 9,999,999.");
+            if(!Valid(row[i]))throw new InvalidDataException(fields[i]+" requires whole units from 0 to 9,999,999.");
             x[i]=int.Parse(row[i],CultureInfo.InvariantCulture);
         }
         ValidateLimits(x);

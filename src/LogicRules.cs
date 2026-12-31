@@ -20,13 +20,13 @@ public partial class Planner {
         new Rule("CAPACITY","Capacity and shifts","Use the selected monthly limit. A single available limit stays fixed. H1 and Ennore share a schedule but resolve limits independently."),
         new Rule("SERVICED","Serviced demand","Local demand met within the effective limit. Exports are excluded from local service."),
         new Rule("UTILIZATION","Utilization","Local demand divided by installed capacity can exceed 100%. A zero limit gives no ratio."),
-        new Rule("SURPLUS","Surplus","Unused capacity after dispatch. Group totals sum each line’s spare separately from shortages."),
-        new Rule("SHORTFALL","Shortfall","Local demand left unmet after dispatch. Spare on unrelated lines cannot cancel a shortage."),
+        new Rule("SURPLUS","Surplus","Unused capacity after dispatch. Group totals sum each line’s surplus separately from shortages."),
+        new Rule("SHORTAGE","Shortage","Local demand left unmet after dispatch. Surplus on unrelated lines cannot cancel a shortage."),
         new Rule("MAPPING","Demand mapping","Check April to March and whole units. FY27 presentations reconcile monthly summaries and annual totals. SPD engines and blocks are references only."),
         new Rule("ROUTING","Engine routing","PSB A6 joins Auto. PSB P15 and all ZD30 join LCV. Only H2, H4 and H6 use shared PSB assembly. Count each source once."),
         new Rule("REGIONS","Regional allocation","H North takes half rounded up cumulatively in H4, H6 2V, H6 4V order. A4 and pooled A6 each use floor((3 × quantity + 2) / 5) for North. South takes each remainder."),
-        new Rule("H_TRANSFER","Automatic transfers","PNR serves North first. H1 and Ennore serve South before sending any spare to North. There is no reverse flow."),
-        new Rule("A_SLOTS","Assembly conversion","Each A6 needs one slot. Round A4 × 100 / 124 up in North and A4 × 100 / 142 up in South."),
+        new Rule("H_TRANSFER","Automatic transfers","PNR serves North first. H1 and Ennore serve South before sending any surplus to North. There is no reverse flow."),
+        new Rule("A_SLOTS","Assembly conversion","Each A6 requires one slot. Round A4 × 100 / 124 up in North and A4 × 100 / 142 up in South."),
         new Rule("SUPPLY","Machining and BOF","Machining and outside supply are separate checks. Their shortages do not reduce assembly automatically. Unknown H2 supply is excluded from known gaps."),
         new Rule("COVERAGE","Demand coverage","Serviced demand divided by local demand. Zero demand gives no ratio."),
         new Rule("ASSIGNED","Assigned load","Work sent out reduces the local assignment. Incoming work increases the producing site’s load.")
@@ -44,15 +44,16 @@ public partial class Planner {
     ComboBox rulePicker,ruleResource;
     TextBox ruleSearch;
     bool compactRules;
-    Button CalculationButton(int key,int id,string name){
+    Button CalculationButton(int key,int id,string name,bool inference=false){
         var b=new Button{Content=Label("View calculation",12,Ocean,true),MinHeight=30,Padding=new Thickness(3),Background=Ink("White"),Margin=new Thickness(0,5,0,2)};
         AutomationProperties.SetName(b,"View calculation for "+name);
-        b.Click+=delegate{requestedAction=true;ruleLine=key;selectedRule=id;Navigate(5);};
+        b.Click+=delegate{inferenceEntry=inference;requestedAction=true;ruleLine=key;selectedRule=id;Navigate(5);};
         return b;
     }
     void CaptureReturn(){
         returnPage=tab;returnScroll=Viewport.VerticalOffset;returnFocus=Keyboard.FocusedElement as FrameworkElement;
         fromAction=requestedAction;requestedAction=false;
+        returnToInference=inferenceEntry;inferenceEntry=false;
         var scroll=Ui<Expander>("ReportRaw").Content as ScrollViewer;
         returnHorizontal=scroll==null?0:scroll.HorizontalOffset;
         ruleMonth=Math.Max(0,period.SelectedIndex);
@@ -65,7 +66,7 @@ public partial class Planner {
     }
     void BackFromRules(){
         Navigate(returnPage);
-        var target=fromAction?(returnPage==0?metricButtons[returnMetric]:rowButtons[returnKey]):returnFocus;
+        var target=returnToInference?inferenceActions[returnKey]:fromAction?(returnPage==0?metricButtons[returnMetric]:rowButtons[returnKey]):returnFocus;
         Viewport.UpdateLayout();
         if(target==null||!target.Focus())Viewport.Focus();
         var scroll=Ui<Expander>("ReportRaw").Content as ScrollViewer;
@@ -189,7 +190,7 @@ public partial class Planner {
         string coverage=unknown?"—":CoverageText(v);
         string assigned=Num(k==14?v.Need:p.Lines[k].demand);
         string total=Num(AutoTotal(x)+Lcv(x)+Psb(x));
-        string[] answers={Num(v.Original),Quantity(v.Cap),Num(v.Cover),v.Util,Num(v.Spare),Num(v.Short),total,total,Num(v.Need),Num(p.Transfer),Num(v.Need),Num(v.Need),coverage,assigned};
+        string[] answers={Num(v.Original),Quantity(v.Cap),Num(v.Cover),v.Util,Num(v.Surplus),Num(v.Short),total,total,Num(v.Need),Num(p.Transfer),Num(v.Need),Num(v.Need),coverage,assigned};
         string answer=unknown&&(id>=1&&id<=5||id==12)?"Unknown":answers[id];
         string resultUnit=id==3||id==12||answer=="Unknown"?"":id==6||id==7?" planned engines":id==9?" engines sent":id==8||id==10||id==11?" "+unit+" required":" "+unit;
         header.Children.Add(Label(answer+resultUnit,25,"White",true));
@@ -203,7 +204,7 @@ public partial class Planner {
         if(loadedVersion!=RuleVersion)body.Children.Add(Label("Recalculated with "+RuleVersion+". Saved rule version "+(loadedVersion??"unavailable")+".",14,Warn,true));
         var flow=new WrapPanel{Margin=new Thickness(4,7,0,7)};
         body.Children.Add(flow);
-        foreach(string item in new[]{"Demand  "+Num(v.Need),"Installed  "+(unknown?"Unknown":Num(v.Cap)),h?(k==3?"Received  ":"Sent  ")+Num(p.Transfer):null,unknown?"Shortfall unknown":"Serviced  "+Num(v.Cover)})
+        foreach(string item in new[]{"Demand  "+Num(v.Need),"Installed  "+(unknown?"Unknown":Num(v.Cap)),h?(k==3?"Received  ":"Sent  ")+Num(p.Transfer):null,unknown?"Shortage unknown":"Serviced  "+Num(v.Cover)})
             if(item!=null)flow.Children.Add(Tile(Label(item,13,Navy,true),"#E2EEFC",8));
         if(unknown)body.Children.Add(Label("H2 supply is unknown. No shortage or service level can be inferred.",14,Warn,true));
         else if(v.Cap==0)body.Children.Add(Label("Zero installed capacity. Utilization is undefined.",14,Warn,true));
@@ -266,13 +267,13 @@ public partial class Planner {
         }
         string need=Num(v.Need),cap=Quantity(v.Cap),effective=cap;
         if(h){
-            int south=p.H1+p.Ennore,spare=south-p.SouthBuilt.Sum(),gap=p.NorthShort+p.Transfer;
+            int south=p.H1+p.Ennore,surplus=south-p.SouthBuilt.Sum(),gap=p.NorthShort+p.Transfer;
             string sent=Num(p.Transfer);
             step("North gap","max(0, "+Num(p.North.Sum())+" − "+Num(p.Pnr)+")",Num(gap),"Before supply");
             step("South capacity",SumText(new[]{p.H1,p.Ennore}),Num(south),"H1 + Ennore");
-            step("South spare","max(0, "+Num(south)+" − "+Num(p.South.Sum())+")",Num(spare),"Before supply");
-            step("South shortfall",Num(p.South.Sum())+" − "+Num(p.SouthBuilt.Sum()),Num(p.South.Sum()-p.SouthBuilt.Sum()),"Local first");
-            step("South → North","min("+Num(gap)+", "+Num(spare)+")",sent,"Automatic");
+            step("South surplus","max(0, "+Num(south)+" − "+Num(p.South.Sum())+")",Num(surplus),"Before supply");
+            step("South shortage",Num(p.South.Sum())+" − "+Num(p.SouthBuilt.Sum()),Num(p.South.Sum()-p.SouthBuilt.Sum()),"Local first");
+            step("South → North","min("+Num(gap)+", "+Num(surplus)+")",sent,"Automatic");
             step("Assigned load",need+(k==3?" − ":" + ")+sent,assigned,"Heatmap");
             effective+=k==3?" + "+sent:" − "+sent;
             body.Children.Add(Label("Dispatch order   "+String.Join(" → ",orders.Auto.Select(i=>fields[i]))+". Overview uses local demand. The heatmap and line table use assigned load.",14,Muted));
@@ -280,10 +281,18 @@ public partial class Planner {
         if(!h&&id==13)step("Assigned load",need,assigned,"Line demand");
         if(!unknown){
             step("Serviced demand","min("+need+", "+effective+")",Num(v.Cover),"Local service");
-            step("Shortfall","max(0, "+need+" − ("+effective+"))",Num(v.Short),"Unmet demand");
-            step("Surplus","max(0, "+effective+" − "+need+")",Num(v.Spare),"Unused limit");
+            step("Shortage","max(0, "+need+" − ("+effective+"))",Num(v.Short),"Unmet demand");
+            step("Surplus","max(0, "+effective+" − "+need+")",Num(v.Surplus),"Unused limit");
             step("Utilization",need+" / "+cap+" × 100",v.Util,"Installed limit");
             step("Coverage",Num(v.Cover)+" / "+need+" × 100",coverage,"Local demand");
+            var advice=AssessLine(raw,p,k);
+            if(v.Short>0)step("Capacity target",cap+" + "+Num(v.Short),Num(advice.Target),advice.Unit);
+            if(advice.Other!=null){
+                var other=advice.Other;
+                string support=other.Support==0?"":(other.Support>0?" + ":" − ")+Num(Math.Abs(other.Support));
+                step(advice.OtherShift+"S shortage","max(0, "+need+" − ("+Num(other.Cap)+support+"))",Num(other.Short),"Alternative shift");
+                if(k==4)step("North shortage at South "+advice.OtherShift+"S","max(0, "+Num(p.North.Sum())+" − "+Num(p.Pnr)+" − "+Num(advice.OtherTransfer)+")",Num(p.NorthShort+advice.NorthImpact),"After transfer");
+            }
         }
         body.Children.Add(Label("Related line views",17,Navy,true));
         var links=new WrapPanel();body.Children.Add(links);
@@ -310,7 +319,7 @@ public partial class Planner {
         SelectEditor(i==27||i==28?3:demandFields.Contains(i)?0:line==14||line==11||line==12?3:groupKeys[4].Contains(line)?2:1);
         inputs[i].Focus();
     }
-    const string RuleVersion="FY27.2",NoReference="Source reference unavailable for this revision.";
+    const string RuleVersion="FY27.3",NoReference="Source reference unavailable for this revision.";
     string loadedVersion=RuleVersion,baselineVersion=RuleVersion;
     XElement baseEvidence=new XElement("evidence"),scenarioEvidence;
     XElement ActiveEvidence {get{return scenarioEvidence??baseEvidence;}}

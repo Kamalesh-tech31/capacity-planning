@@ -238,16 +238,10 @@
        </StackPanel>
       </Border>
      </Grid>
-     <Border x:Name="TransferCard" Background="#0B345D" Padding="22,16" CornerRadius="12" Margin="0,0,0,14">
-      <StackPanel>
-       <WrapPanel>
-        <TextBlock Text="Automatic transfer" Foreground="White" FontSize="19" FontWeight="SemiBold" Margin="0,0,16,0"/>
-        <TextBlock x:Name="PlanTitle" Foreground="#B9DDFF" FontSize="14"/>
-       </WrapPanel>
-       <UniformGrid x:Name="Balance" Columns="4" Margin="0,14,0,10"/>
-       <TextBlock x:Name="Support" Foreground="#D1E6EE" FontSize="14"/>
-      </StackPanel>
-     </Border>
+     <StackPanel x:Name="OverviewAdvice">
+      <Border x:Name="TransferCard" Visibility="Collapsed"/>
+      <Border x:Name="LineCard" Visibility="Collapsed"/>
+     </StackPanel>
      <Border Style="{StaticResource Sheet}">
       <StackPanel>
        <WrapPanel><TextBlock x:Name="TableTitle" FontSize="20" FontWeight="SemiBold" Margin="0,0,32,0"/>
@@ -265,6 +259,7 @@
     <StackPanel x:Name="Editor" Visibility="Collapsed">
      <TextBlock x:Name="TrialScope" FontSize="14" FontWeight="SemiBold" Foreground="#054D95" Margin="0,2,0,4"/>
      <UniformGrid x:Name="TrialMetrics" Columns="4" Margin="-4,0,-4,11"/>
+     <Border x:Name="TrialAdvice"/>
      <UniformGrid x:Name="InputTabs" Columns="4" Margin="-2,0,-2,12"/>
      <Grid>
       <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -305,6 +300,7 @@
        <TextBlock x:Name="ReportNotes" Margin="0,12,0,0" Foreground="#49637B" FontSize="13"/>
       </StackPanel>
      </Border>
+     <Border x:Name="ReportAdvice"/>
      <Expander x:Name="ReportRaw" Header="Monthly calculation details" Background="White" Padding="14" Margin="0,0,0,12"/>
     </StackPanel>
     <Border x:Name="Year" Style="{StaticResource Sheet}" Visibility="Collapsed"><StackPanel x:Name="Heat"/></Border>

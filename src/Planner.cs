@@ -205,12 +205,12 @@ public partial class Planner : Window {
         if(plan.SupplyWarning.Length>0)results.Children.Add(Label(plan.SupplyWarning,14,Warn,true));
         Row("North priority","Required","PNR","From South",false,true);
         foreach(int i in orders.Auto)Row(fields[i],Num(plan.North[i]),Num(plan.PnrBuilt[i]),Num(plan.Sent[i]));
-        Row("North result","Required","Covered","Short",false,true);
+        Row("North result","Required","Covered","Shortage",false,true);
         foreach(int i in orders.Auto){
             int covered=plan.PnrBuilt[i]+plan.Sent[i],gap=plan.North[i]-covered;
             Row(fields[i],Num(plan.North[i]),Num(covered),Num(gap),gap>0);
         }
-        Row("South local","Required","Covered","Short",false,true);
+        Row("South local","Required","Covered","Shortage",false,true);
         foreach(int i in orders.Auto){
             int gap=plan.South[i]-plan.SouthBuilt[i];
             Row(fields[i],Num(plan.South[i]),Num(plan.SouthBuilt[i]),Num(gap),gap>0);
@@ -221,7 +221,7 @@ public partial class Planner : Window {
         Gap("North 60% / 1.24",plan.Lines[5].demand,plan.Lines[5].capacity);
         Gap("South 40% / 1.42",plan.Lines[6].demand,plan.Lines[6].capacity);
         foreach(var a in new[]{plan.ANorth,plan.ASouth}){
-            Row(a==plan.ANorth?"North":"South","Required","Covered","Short",false,true);
+            Row(a==plan.ANorth?"North":"South","Required","Covered","Shortage",false,true);
             foreach(int i in orders.A4First?new[]{3,4}:new[]{4,3}){
                 int required=i==3?a.A4:a.A6,covered=i==3?a.Built4:a.Built6;
                 Row(fields[i],Num(required),Num(covered),Num(required-covered),covered<required);
@@ -232,7 +232,7 @@ public partial class Planner : Window {
         Gap("H1 PSB",Psb(x),plan.Lines[13].capacity);
         if(orders.Psb==null)results.Children.Add(Label("Choose PSB priority in What-if Analysis for engine-level allocation.",15,Warn));
         else{
-            Row("PSB priority","Required","Covered","Short",false,true);
+            Row("PSB priority","Required","Covered","Shortage",false,true);
             foreach(int i in orders.Psb){
                 int gap=x[5+i]-plan.PsbBuilt[i];
                 Row(fields[5+i],Num(x[5+i]),Num(plan.PsbBuilt[i]),Num(gap),gap>0);
@@ -301,7 +301,7 @@ public partial class Planner : Window {
         var b=new MonthPlan(t,true,new Orders{Psb=permutations[5],A4First=false,Auto=permutations[5]});
         if(a.ANorth.Built4!=148||a.ANorth.Built6!=0||b.ANorth.Built6!=120||b.ANorth.Built4!=0||
            a.PsbBuilt[0]!=120||b.PsbBuilt[2]!=120||a.PnrBuilt[0]!=1740||b.PnrBuilt[2]!=1111||
-           !a.SupplyWarning.Contains("H2 BOF short"))throw new Exception("Allocation priorities");
+           !a.SupplyWarning.Contains("H2 BOF shortage"))throw new Exception("Allocation priorities");
         t[8]=-1;t[32]=2456;t[27]=999;t[28]=999;
         if(new MonthPlan(t,false).Pnr!=2456||new MonthPlan(t,true).Pnr!=2456||Lcv(t)+AutoTotal(t)+Psb(t)!=19259)
             throw new Exception("3S only or reference exclusion");
@@ -333,7 +333,7 @@ public partial class Planner : Window {
         p.Ui<Grid>("Plot").Children.OfType<Button>().First().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         if(p.period.SelectedIndex!=0 || !p.Txt("Hint").Text.Contains("Apr 2026"))throw new Exception("Chart month failed");
         var filter=p.Ui<CheckBox>("Filter");filter.IsChecked=true;p.Draw();
-        if(p.Ui<StackPanel>("Lines").Children.OfType<Button>().Any(b=>System.Windows.Automation.AutomationProperties.GetName(b).Contains("spare")))throw new Exception("Filter failed");
+        if(p.Ui<StackPanel>("Lines").Children.OfType<Button>().Any(b=>System.Windows.Automation.AutomationProperties.GetName(b).Contains("Surplus")))throw new Exception("Filter failed");
         p.period.SelectedIndex=11;
         p.Ui<StackPanel>("Lines").Children.OfType<Button>().Last().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         if(p.resourceBox.SelectedIndex==0)throw new Exception("Line selection failed");
@@ -356,7 +356,7 @@ public partial class Planner : Window {
         var baseline=new MonthPlan(x,false);
         if(baseline.Transfer!=0||baseline.NorthShort!=50||baseline.Shifts.Count!=0)throw new Exception("Baseline");
         x[10]=40;x[34]=56;p=new MonthPlan(x,true);
-        if(p.Transfer!=10||p.NorthShort!=20||p.Lines[4].Gap!=0||p.Shifts.Count!=1)throw new Exception("South spare limit");
+        if(p.Transfer!=10||p.NorthShort!=20||p.Lines[4].Gap!=0||p.Shifts.Count!=1)throw new Exception("South surplus limit");
         x[8]=100;x[9]=50;x[10]=50;p=new MonthPlan(x,true);
         if(p.Shifts.Count!=0||p.Transfer!=0)throw new Exception("Exact capacity");
         x[8]=200;x[9]=10;x[10]=20;x[33]=14;x[34]=28;p=new MonthPlan(x,true);

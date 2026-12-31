@@ -204,21 +204,29 @@ public partial class Planner {
                 run.Check("VAL10",v.Need,values[m][k].Need);
                 run.Check("VAL12",v.Original,unscaled[previewIndex[k]]);
                 if(cap<0){
-                    foreach(string id in new[]{"BOF04","KPI02","KPI03","KPI04","KPI05","KPI06","WIF03","VAL04","VAL05"})run.Skip(id,"H2 supplier limit unknown");
+                    foreach(string id in new[]{"INF01","BOF04","KPI02","KPI03","KPI04","KPI05","KPI06","WIF03","VAL04","VAL05"})run.Skip(id,"H2 supplier limit unknown");
                     continue;
+                }
+                var advice=AssessLine(raw,p,k);
+                run.Check("INF01",advice.Target,cap,v.Short);
+                if(advice.Other!=null){
+                    run.Check("INF02",advice.OtherShift,selected);
+                    run.Check("INF03",advice.Other.Short,need,advice.Other.Cap,advice.Other.Support);
+                    run.Check("INF04",advice.Reduction,v.Short,advice.Other.Short);
+                    if(k==4)run.Check("INF05",advice.NorthImpact,Math.Max(0,p.North.Sum()-p.Pnr-advice.OtherTransfer),p.NorthShort);
                 }
                 if(k==14)run.Check("BOF04",v.Short,x[5],raw[29]);
                 run.Check("KPI02",cap,sites.Sum(l=>SelectedLimit(raw,l,selected)));
                 run.Check("KPI03",v.Cover,need,cap,incoming,outgoing);
-                run.Check("KPI05",v.Spare,cap,incoming,outgoing,need);
+                run.Check("KPI05",v.Surplus,cap,incoming,outgoing,need);
                 run.Check("KPI06",v.Short,need,cap,incoming,outgoing);
                 run.Check("WIF03",trial.Gap,cap,incoming,outgoing,need);
-                run.Check("KPI08",v.Cover+v.Spare,cap,incoming,outgoing);
-                run.Check("KPI09",values[m][k].Gap,v.Spare,v.Short);
+                run.Check("KPI08",v.Cover+v.Surplus,cap,incoming,outgoing);
+                run.Check("KPI09",values[m][k].Gap,v.Surplus,v.Short);
                 run.Check("BRK09",Math.Min(need,cap),need,v.Short,incoming-outgoing);
                 run.Check("COV02",v.Cover-incoming,v.Cover,incoming);
                 run.Check("VAL04",need,v.Cover,v.Short);
-                run.Check("VAL05",cap,v.Cover-incoming,outgoing,v.Spare);
+                run.Check("VAL05",cap,v.Cover-incoming,outgoing,v.Surplus);
                 if(need>0)run.Check("COV01",PercentValue(CoverageText(v)),v.Cover,need);else run.Skip("COV01","N/A");
                 if(cap>0)run.Check("KPI04",PercentValue(v.Util),need,cap);else run.Skip("KPI04","N/A");
                 if(k==14)continue;
@@ -240,10 +248,26 @@ public partial class Planner {
                 run.Check("HTM02",Math.Sign(load.Gap),cap,assigned);
             }
             run.K=-1;run.Scope="Supply checks";
-            run.Check("VAL08",p.SupplyWarning.Split(new[]{" short by "},StringSplitOptions.None).Length-1+(raw[29]<0?1:0),
+            run.Check("VAL08",p.SupplyWarning.Split(new[]{" shortage of "},StringSplitOptions.None).Length-1+(raw[29]<0?1:0),
                 new[]{0,1,2,7,9,11,12,14}.Select(k=>values[m][k].Unknown||values[m][k].Short>0?1m:0m).ToArray());
         }
         AuditYear(run,adjusted,plans,values);
+        run.M=-1;run.G=-1;
+        for(int k=0;k<resources.Length;k++){
+            run.K=k;run.Scope=LineTitle(k);
+            var monthsAtLine=values.Select(row=>row[k]).ToArray();
+            var sum=PointValue.Sum(plans.Select((plan,i)=>At(inputs[i],plan,k)).ToArray());
+            run.Check("ANN10",sum.Need,monthsAtLine.Select(v=>v.Need).ToArray());
+            run.Check("ANN11",sum.Cap,monthsAtLine.Select(v=>v.Cap).ToArray());
+            run.Check("ANN12",sum.Cover,monthsAtLine.Select(v=>v.Need-v.Short).ToArray());
+            run.Check("ANN13",sum.Surplus,monthsAtLine.Select(v=>v.Surplus).ToArray());
+            run.Check("ANN02",sum.Short,monthsAtLine.Select(v=>v.Short).ToArray());
+            if(sum.Cap>0)run.Check("ANN14",PercentValue(sum.Util),sum.Need,sum.Cap);
+            if(sum.Need>0)run.Check("ANN15",PercentValue(CoverageText(sum)),sum.Cover,sum.Need);
+            run.Check("ANN16",sum.Original,inputs.Select(row=>ReferenceNeed(row,k)).ToArray());
+            if(k==3||k==4)run.Check("REV01",sum.Sent,monthsAtLine.Select(v=>Math.Abs(v.Support)).ToArray());
+        }
+        run.K=-1;
         AuditSources(run);
         return run;
     }
@@ -260,15 +284,15 @@ public partial class Planner {
         r.Check("HAS03",p.SouthSpare+p.Transfer,limit,s);
         r.Check("HAS04",s-p.SouthBuilt.Sum(),s,limit);
         r.Check("TRF04",p.SouthSpare,limit,s,p.Transfer);
-        int leftN=p.Pnr,leftS=limit,spare=limit-p.SouthBuilt.Sum();
+        int leftN=p.Pnr,leftS=limit,surplus=limit-p.SouthBuilt.Sum();
         foreach(int i in orders.Auto){
             r.K=3;r.Scope="North · "+fields[i];
             r.Check("REG01",p.North[i],x.Take(i).Sum(),x[i]);
             r.Check("HAS01",p.PnrBuilt[i],p.North[i],leftN);
-            r.Check("TRF02",p.Sent[i],p.North[i],p.PnrBuilt[i],spare);
+            r.Check("TRF02",p.Sent[i],p.North[i],p.PnrBuilt[i],surplus);
             r.Check("HAS05",p.PnrBuilt[i]+p.Sent[i],p.PnrBuilt[i],p.Sent[i]);
             r.Check("HAS06",p.North[i]-p.PnrBuilt[i]-p.Sent[i],p.North[i],p.PnrBuilt[i]+p.Sent[i]);
-            leftN-=p.PnrBuilt[i];spare-=p.Sent[i];
+            leftN-=p.PnrBuilt[i];surplus-=p.Sent[i];
             r.K=4;r.Scope="South · "+fields[i];
             r.Check("REG02",p.South[i],x[i],p.North[i]);
             r.Check("HAS01",p.SouthBuilt[i],p.South[i],leftS);
@@ -337,7 +361,7 @@ public partial class Planner {
                     r.Check("BRK01",v.Need,lines.Select(l=>l.Need).ToArray());
                     r.Check("BRK03",v.Support,lines.Select(l=>l.Support).ToArray());
                     r.Check("BRK04",v.Short,lines.Select(l=>l.Short).ToArray());
-                    r.Check("BRK05",v.Spare,lines.Select(l=>l.Spare).ToArray());
+                    r.Check("BRK05",v.Surplus,lines.Select(l=>l.Surplus).ToArray());
                     if(!v.Unknown)r.Check("BRK02",v.Cap,lines.Select(l=>l.Cap).ToArray());
                     else r.Skip("BRK02","Incomplete group capacity");
                 }

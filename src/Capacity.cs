@@ -126,7 +126,7 @@ public partial class Planner {
             if(!Rows.Any(r=>!r.Removed))return "Include at least one capacity row.";
             if(first){
                 var missing=limits.FirstOrDefault(l=>l.Three!=29&&!Rows.Any(r=>!r.Removed&&r.Spec==l));
-                if(missing!=null)return "First plan needs a limit for "+missing.Name+".";
+                if(missing!=null)return "First plan requires a limit for "+missing.Name+".";
             }
             return null;
         }

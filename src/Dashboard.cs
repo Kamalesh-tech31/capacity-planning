@@ -195,6 +195,7 @@ public partial class Planner {
         if(source==null||period.SelectedIndex<0)return;
         Btn("ShowTrial").Content=Ui<ComboBox>("ImpactLine").SelectedIndex==14?"View breakdown":"View overview";
         var chart=Ui<StackPanel>("ImpactChart");chart.Children.Clear();
+        Ui<Border>("TrialAdvice").Child=null;
         var metrics=Ui<UniformGrid>("TrialMetrics");metrics.Children.Clear();
         int m=period.SelectedIndex,key=Ui<ComboBox>("ImpactLine").SelectedIndex;
         Txt("TrialNote").Text="Save scenario keeps a separate copy. To update the working plan, review it in Revision History.";
@@ -207,7 +208,7 @@ public partial class Planner {
         Txt("TrialScope").Text="";
         var impact=Txt("Impact");
         if(invalid>=0||key<0){impact.Text=Txt("Notice").Text;impact.Foreground=Ink(Scarlet);return;}
-        var x=Adjusted(ParseRow(edits[m]));var orig=Scaled(baseline[m],baseGrowth);
+        var raw=ParseRow(edits[m]);var x=Adjusted(raw);var orig=Scaled(baseline[m],baseGrowth);
         var plans=new[]{new MonthPlan(orig,true,BaseOrders(),baseShifts,m),new MonthPlan(x,true,orders,shifts,m)};
         var data=new[]{orig,x};
         var values=new ResourceValue[2];
@@ -215,6 +216,7 @@ public partial class Planner {
             values[i]=TrialValue(plans[i],data[i],key);
         }
         var a=values[0];var b=values[1];
+        RenderInference(Ui<Border>("TrialAdvice"),raw,plans[1],key,a);
         bool small=Ui<StackPanel>("Page").ActualWidth<960;
         var titles=new[]{"All engines",key==5||key==6?"Slot demand":"Line demand","Line capacity","Net gap"};
         Txt("TrialScope").Text=(string)Ui<ComboBox>("ImpactLine").SelectedItem+"   ·   "+months[m]+(key<14?"   /   "+ShiftLabel(key,m):"");
@@ -236,9 +238,9 @@ public partial class Planner {
         }
         string units=key==5||key==6?" A6 slots":" engines";
         impact.Foreground=Ink(b.Unknown?Muted:b.Gap<0?Scarlet:Forest);
-        impact.Text=b.Unknown?"H2 supply is unknown.":b.Gap==0?"Demand fully covered":Num(Math.Abs(b.Gap))+units+(b.Gap<0?" short":" spare");
+        impact.Text=b.Unknown?"H2 supply is unknown.":b.Gap==0?"Demand fully covered":(b.Gap<0?"Shortage ":"Surplus ")+Num(Math.Abs(b.Gap))+units;
         if(key==3||key==4)
-            chart.Children.Add(Tile(Label("Automatic transfer · South → North\nPlan  "+Num(plans[0].Transfer)+"     Scenario  "+Num(plans[1].Transfer)+"\nSouth shortfall  "+Num(Math.Max(0,plans[1].South.Sum()-plans[1].H1-plans[1].Ennore)),13,Ocean,true),"#E5F0FF",8));
+            chart.Children.Add(Tile(Label("Automatic transfer · South → North\nPlan  "+Num(plans[0].Transfer)+"     Scenario  "+Num(plans[1].Transfer)+"\nSouth shortage  "+Num(Math.Max(0,plans[1].South.Sum()-plans[1].H1-plans[1].Ennore)),13,Ocean,true),"#E5F0FF",8));
     }
     static Button Step(TextBox box,int delta,int index){
         var b=new Button{Content=delta==1?"+":"−",MinHeight=38,Width=40,FontSize=18,Foreground=Ink(Ocean),Padding=new Thickness(3),Background=Ink("#E5F0FF"),Margin=new Thickness(3,0,3,0)};

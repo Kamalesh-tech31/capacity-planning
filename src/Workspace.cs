@@ -94,8 +94,6 @@ public partial class Planner {
             if(w==0)return;
             Ui<StackPanel>("Identity").Width=Math.Max(140,w-43);
             LayoutEditor(w);
-            Ui<UniformGrid>("Metrics").Columns=w>910?6:w>505?3:2;
-            Ui<UniformGrid>("Balance").Columns=w>775?4:w>365?2:1;
             Ui<UniformGrid>("Coverage").Columns=w>=940?12:w>=528?6:w>=340?4:2;
             bool split=w>=902;
             var card=Ui<Border>("RingCard");
@@ -162,6 +160,7 @@ public partial class Planner {
         var filters=Ui<WrapPanel>("Filters");
         var host=tab==1?dock:filters;
         if(month.Parent!=host){((Panel)month.Parent).Children.Remove(month);host.Children.Insert(0,month);}
+        month.Visibility=AnnualView?Visibility.Collapsed:Visibility.Visible;
         if(host==dock)month.Width=132;
         Ui<WrapPanel>("TrialActions").Visibility=tab==1?Visibility.Visible:Visibility.Collapsed;
         panel.Visibility=tab>=4||source==null?Visibility.Collapsed:Visibility.Visible;
@@ -175,7 +174,8 @@ public partial class Planner {
         if(tab!=0)return;
         double w=Ui<StackPanel>("Page").ActualWidth;
         var filters=Ui<WrapPanel>("Filters");
-        double[] widths={143,168,240};
+        ((FrameworkElement)period.Parent).Visibility=AnnualView?Visibility.Collapsed:Visibility.Visible;
+        double[] widths={143,134,168,240};
         int i=0;
         foreach(FrameworkElement item in filters.Children){
             double span=w>=600?widths[i]:w>=342?Math.Floor(w/2)-11:Math.Max(130,w-12);
@@ -186,6 +186,7 @@ public partial class Planner {
         return new Point(77+66*Math.Sin(fraction*2*Math.PI),77-66*Math.Cos(fraction*2*Math.PI));
     }
     void OpenLine(int line,int month){
+        viewBox.SelectedIndex=0;
         period.SelectedIndex=month;
         var selector=resourceBox;
         selector.SelectedIndex=line;
@@ -224,7 +225,7 @@ public partial class Planner {
                     int m=start+j;
                     Load v=plans[m].Lines[r];
                     string text=resources[r]+", "+months[m]+", load "+Num(v.demand)+", capacity "+Num(v.capacity)+", "+v.Status;
-                    string display=v.capacity==0?(v.demand==0?"Idle":"Short"):v.Gap==0?"Full":v.Use;
+                    string display=v.capacity==0?(v.demand==0?"Idle":"Shortage"):v.Gap==0?"Full":v.Use;
                     var tile=new Button{ToolTip=text,Content=Label(display,12,v.Gap<0?Warn:Green,true),
                         Background=Ink(v.Gap<0?"#FFE3E6":v.Gap==0?"#C9EBD8":Pale),Padding=new Thickness(1),Margin=new Thickness(2)};
                     if(tab==3&&line==ruleLine&&m==ruleMonth)ruleCell=tile;

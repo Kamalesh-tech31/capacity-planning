@@ -98,16 +98,16 @@ public partial class Planner {
             ANorth=new AAllocation(x,true,(int)Lines[5].capacity,order.A4First);
             ASouth=new AAllocation(x,false,(int)Lines[6].capacity,order.A4First);
             var risks=new List<string>();
-            foreach(int i in new[]{0,1,2,7,9,11,12})if(Lines[i].Gap<0)risks.Add(resources[i]+" short by "+Num(-Lines[i].Gap));
+            foreach(int i in new[]{0,1,2,7,9,11,12})if(Lines[i].Gap<0)risks.Add(resources[i]+" shortage of "+Num(-Lines[i].Gap));
             if(x[29]<0)risks.Add("H2 BOF limit unspecified");
-            else if(x[5]>x[29])risks.Add("H2 BOF short by "+Num(x[5]-x[29]));
+            else if(x[5]>x[29])risks.Add("H2 BOF shortage of "+Num(x[5]-x[29]));
             SupplyWarning=risks.Count==0?"":"Supply checks   ·   "+String.Join("  ·  ",risks);
         }
         public string NorthText {
-            get{return String.Format("North needs {0:N0}   ·   PNR builds {1:N0}   ·   South supplies {2:N0}   ·   {3:N0} still short",North.Sum(),PnrBuilt.Sum(),Transfer,NorthShort);}
+            get{return String.Format("North demand {0:N0}   ·   PNR builds {1:N0}   ·   South supplies {2:N0}   ·   Remaining shortage {3:N0}",North.Sum(),PnrBuilt.Sum(),Transfer,NorthShort);}
         }
         public string SouthText {
-            get{return String.Format("H1 {0:N0} + Ennore {1:N0} capacity   ·   {2:N0} for South   ·   {3:N0} spare after transfer",H1,Ennore,SouthBuilt.Sum(),SouthSpare);}
+            get{return String.Format("H1 {0:N0} + Ennore {1:N0} capacity   ·   {2:N0} for South   ·   {3:N0} surplus after transfer",H1,Ennore,SouthBuilt.Sum(),SouthSpare);}
         }
     }
 }

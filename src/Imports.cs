@@ -67,7 +67,7 @@ public partial class Planner {
         string converter=new[]{"ProgramW6432","ProgramFiles","ProgramFiles(x86)"}
             .Select(key=>Path.Combine(Environment.GetEnvironmentVariable(key)??"",@"LibreOffice\program\soffice.com"))
             .FirstOrDefault(f=>Path.IsPathRooted(f)&&File.Exists(f));
-        if(converter==null)throw new InvalidDataException("Legacy .ppt needs LibreOffice. Save the deck as .pptx and import it directly.");
+        if(converter==null)throw new InvalidDataException("Legacy .ppt requires LibreOffice. Save the deck as .pptx and import it directly.");
         string folder=Path.Combine(Path.GetTempPath(),"EnginePlanner-"+Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
         try{

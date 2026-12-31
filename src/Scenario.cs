@@ -6,7 +6,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 
 public partial class Planner {
-    ComboBox resourceBox,processBox,lineBox,growthBox;
+    ComboBox viewBox,resourceBox,processBox,lineBox,growthBox;
     TextBox custom;
     FrameworkElement customGroup;
     decimal growth;
@@ -60,12 +60,14 @@ public partial class Planner {
     void BuildScenario(){
         var bar=Ui<WrapPanel>("Filters");
         period=Choice(bar,"Month",184,months,11);
-        processBox=Choice(bar,"Process",168,new[]{"Assembly","Machining","Outside supply"},0);
+        viewBox=Choice(bar,"View",134,new[]{"Monthly","Annual"},0);
+        viewBox.SelectionChanged+=delegate{ArrangeFilters();Draw();};
+        processBox=Choice(bar,"Process",168,new[]{"Assembly","Machining","Outside Supply"},0);
         lineBox=Choice(bar,"Production line",240,new string[0],-1);
         resourceBox=new ComboBox{ItemsSource=resources,SelectedIndex=3};
         SyncLine(3);
         var reset=new Button{Content="Reset filters",MinWidth=112,Foreground=Ink(Ocean),Background=Ink("#E2EDFA"),VerticalAlignment=VerticalAlignment.Bottom,Margin=new Thickness(0,0,0,8),FontSize=14};
-        reset.Click+=delegate{resourceBox.SelectedIndex=3;period.SelectedIndex=11;SetGrowth(baseGrowth);Ui<CheckBox>("Filter").IsChecked=false;RefreshView();};
+        reset.Click+=delegate{viewBox.SelectedIndex=0;resourceBox.SelectedIndex=3;period.SelectedIndex=11;SetGrowth(baseGrowth);Ui<CheckBox>("Filter").IsChecked=false;RefreshView();};
         Ui<WrapPanel>("PlanningRow").Children.Add(reset);
         var tune=Ui<WrapPanel>("Tuning");
         growthBox=Choice(tune,"Demand increase (%)",155,new[]{"0%","10%","20%","Custom"},0);
@@ -113,12 +115,12 @@ public partial class Planner {
     }
     MonthPlan Plan(int[] raw,int month){return new MonthPlan(Adjusted(raw),true,orders,shifts,month);}
     struct PointValue {
-        public decimal Original,Need,Cap,Sent,Cover,Spare,Short;
+        public decimal Original,Need,Cap,Sent,Cover,Surplus,Short;
         public string Util {get{return Cap==0?"—":(Need/Cap).ToString("0.#%");}}
-        public string Status {get{return Short>0?Num(Short)+" short":Spare>0?Num(Spare)+" spare":"Balanced";}}
+        public string Status {get{return Short>0?"Shortage "+Num(Short):Surplus>0?"Surplus "+Num(Surplus):"Balanced";}}
         public static PointValue Sum(PointValue[] v){
             return new PointValue{Original=v.Sum(x=>x.Original),Need=v.Sum(x=>x.Need),Cap=v.Sum(x=>x.Cap),Sent=v.Sum(x=>x.Sent),
-                Cover=v.Sum(x=>x.Cover),Spare=v.Sum(x=>x.Spare),Short=v.Sum(x=>x.Short)};
+                Cover=v.Sum(x=>x.Cover),Surplus=v.Sum(x=>x.Surplus),Short=v.Sum(x=>x.Short)};
         }
     }
     bool IsH {get{return resourceBox.SelectedIndex==3||resourceBox.SelectedIndex==4;}}
@@ -137,7 +139,7 @@ public partial class Planner {
     static PointValue Service(decimal before,decimal need,decimal cap,decimal sent,decimal support){
         decimal effective=cap+support;
         return new PointValue{Original=before,Need=need,Cap=cap,Sent=sent,Cover=Math.Min(need,effective),
-            Spare=Math.Max(0,effective-need),Short=Math.Max(0,need-effective)};
+            Surplus=Math.Max(0,effective-need),Short=Math.Max(0,need-effective)};
     }
     static bool FixedLimit(int[] row,int key){
         if(key==11||key==12)return true;
@@ -150,7 +152,7 @@ public partial class Planner {
     string UnitsText {get{return (resourceBox.SelectedIndex==5||resourceBox.SelectedIndex==6)?"A6-equivalent slots":"engines";}}
     string DetailsText(PointValue v,string periodName){
         return periodName+"   /   "+Scope+"\n"+ScenarioTitle+"   ·   "+UnitsText+"\nOriginal  "+Num(v.Original)+"     Adjusted  "+Num(v.Need)+
-        "\n"+"Installed capacity"+"  "+Num(v.Cap)+"     Covered  "+Num(v.Cover)+"\nUtilization  "+v.Util+"     Surplus  "+Num(v.Spare)+"     Shortfall  "+Num(v.Short)+
+        "\n"+"Installed capacity"+"  "+Num(v.Cap)+"     Covered  "+Num(v.Cover)+"\nUtilization  "+v.Util+"     Surplus  "+Num(v.Surplus)+"     Shortage  "+Num(v.Short)+
         (v.Sent>0?"\nAutomatic transfer   South → North   "+Num(v.Sent):"");
     }
 }

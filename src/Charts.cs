@@ -15,47 +15,39 @@ public partial class Planner {
         public decimal Gap {get{return capacity-demand;}}
         public Load(decimal d,decimal c){demand=d;capacity=c;}
         public string Use {get{return capacity==0?"—":(demand/capacity).ToString("0.#%");}}
-        public string Status {get{return Gap==0?"At capacity":Num(Math.Abs(Gap))+(Gap<0?" short":" spare");}}
+        public string Status {get{return Gap==0?"At capacity":(Gap<0?"Shortage ":"Surplus ")+Num(Math.Abs(Gap));}}
     }
     static string Num(decimal n){return n.ToString("#,##0.##");}
     const string Blue=Ocean,Red="#D54F51",Mint="#46AD74";
+    bool AnnualView {get{return tab==0&&viewBox!=null&&viewBox.SelectedIndex==1;}}
+    const string FiscalYear="FY 2026–27";
     void Metric(string caption,string value,string color){
         var group=Ui<UniformGrid>("Metrics");
-        string fill=group.Children.Count==5?"#FFF0F2":color==Green?"#E3F4EC":group.Children.Count<2?"#E3EDFD":"#E1F1FC";
+        string fill=group.Children.Count==(AnnualView?3:5)?"#FFF0F2":color==Green?"#E3F4EC":group.Children.Count<2?"#E3EDFD":"#E1F1FC";
         var body=Figure(caption,value,"",color,compact||value.Length>8?19:23);
         ((TextBlock)body.Children[0]).FontSize=13;
+        if(AnnualView){group.Children.Add(Tile(body,fill,9));return;}
         int metric=group.Children.Count;
         var action=CalculationButton(resourceBox.SelectedIndex,metric,caption);
         metricButtons[metric]=action;
         body.Children.Add(action);
         group.Children.Add(Tile(body,fill,9));
     }
-    void ShowPlan(MonthPlan[] year,int m,int key){
-        Ui<Border>("TransferCard").Visibility=IsH?Visibility.Visible:Visibility.Collapsed;
+    void ShowPlan(MonthPlan[] year,int m,int key,int[] raw){
+        bool h=key==3||key==4;
+        var transfer=Ui<Border>("TransferCard");var other=Ui<Border>("LineCard");
+        transfer.Visibility=h?Visibility.Visible:Visibility.Collapsed;
+        other.Visibility=h?Visibility.Collapsed:Visibility.Visible;
+        RenderInference(h?transfer:other,raw,year[m],key);
         var strip=Ui<UniformGrid>("Coverage");strip.Children.Clear();
-        ((Border)((StackPanel)strip.Parent).Parent).Visibility=IsH?Visibility.Visible:Visibility.Collapsed;
-        if(!IsH)return;
-        var current=year[m];
-        int move=current.Transfer,gap=current.NorthShort,local=current.PnrBuilt.Sum();
-        int south=current.H1+current.Ennore-current.South.Sum();
-        Txt("PlanTitle").Text="H assembly   /   South → North   /   "+months[m];
-        var balance=Ui<UniformGrid>("Balance");balance.Children.Clear();
-        var labels=new[]{"North need after PNR",south<0?"South shortfall":"South spare before transfer","Automatically transferred","North shortfall after supply"};
-        int[] amounts={gap+move,Math.Abs(south),move,gap};
-        for(int i=0;i<4;i++){
-            var col=new StackPanel{Margin=new Thickness(0,0,8,4)};
-            col.Children.Add(Label(labels[i],13,"#C2D7E3",true));
-            col.Children.Add(Label((i==2?"→  ":"")+Num(amounts[i]),25,i==2?"#FFCA66":(i==3&&gap>0||i==1&&south<0)?"#FFADA3":"White",true));
-            balance.Children.Add(col);
-        }
-        Txt("Support").Text="PNR supplies "+Num(local)+" of "+Num(current.North.Sum())+" North engines. South supplies "+Num(current.SouthBuilt.Sum())+" of "+Num(current.South.Sum())+" locally. "+
-            (south<0?"No transfer possible. South needs "+Num(-south)+" more.":"South retains "+Num(current.SouthSpare)+" spare.");
+        ((Border)((StackPanel)strip.Parent).Parent).Visibility=h?Visibility.Visible:Visibility.Collapsed;
+        if(!h)return;
         for(int i=0;i<12;i++){
             int j=i;var p=year[i];
             var body=new StackPanel();
             string color=i==m?"White":p.NorthShort>0?Warn:Green;
             body.Children.Add(Label(months[i].Substring(0,3),14,color,true));
-            body.Children.Add(Label(p.NorthShort>0?"["+Num(p.NorthShort)+"]":"Met",13,color,true));
+            body.Children.Add(Label(p.NorthShort>0?"("+Num(p.NorthShort)+")":"Met",13,color,true));
             foreach(TextBlock t in body.Children)t.TextAlignment=TextAlignment.Center;
             var b=new Button{Content=body,Margin=new Thickness(2),Padding=new Thickness(2,5,2,5),ToolTip=p.NorthText,Background=Ink(i==m?Dark:p.NorthShort>0?"#FDECE9":Pale)};
             AutomationProperties.SetName(b,months[i]+" "+p.NorthText);b.Click+=delegate{OpenLine(3,j);};strip.Children.Add(b);
@@ -71,24 +63,81 @@ public partial class Planner {
         if(tab==3){Heatmap(plans);return;}
         var current=plans[m];
         var year=plans.Select((p,j)=>At(rows[j],p,key)).ToArray();
-        var v=year[m];string when=months[m];
-        ShowPlan(plans,m,key);
-        Ui<UniformGrid>("Metrics").Children.Clear();
-        Metric("Original demand",Num(v.Original),Dark);Metric("Capacity",Num(v.Cap),Dark);
-        Metric("Serviced demand",Num(v.Cover),Blue);Metric("Utilization",v.Util,Dark);
-        Metric("Surplus",Num(v.Spare),Green);Metric("Shortfall",Num(v.Short),v.Short>0?Warn:Dark);
-        Txt("Hint").Text=Scope+"   /   "+when+"   /   "+UnitsText+"   /   "+ShiftLabel(key,m)+"   /   "+ScenarioTitle;
-        Txt("Insight").Text=when+"   ·   "+v.Status+"     /     "+year.Count(x=>x.Short>0)+" of 12 months short"+
+        var v=AnnualView?PointValue.Sum(year):year[m];string when=AnnualView?FiscalYear:months[m];
+        if(!AnnualView)ShowPlan(plans,m,key,rows[m]);
+        var metrics=Ui<UniformGrid>("Metrics");metrics.Children.Clear();
+        double width=Ui<StackPanel>("Page").ActualWidth;
+        metrics.Columns=width>910?(AnnualView?5:6):width>505?3:2;
+        if(AnnualView){
+            var amounts=AnnualAmounts(v);
+            string[] tones={Dark,Dark,Blue,v.Short>0?Warn:Dark,Green};
+            for(int i=0;i<annualLabels.Length;i++)Metric(annualLabels[i],Num(amounts[i]),tones[i]);
+        }else{
+            Metric("Original demand",Num(v.Original),Dark);Metric("Capacity",Num(v.Cap),Dark);
+            Metric("Serviced demand",Num(v.Cover),Blue);Metric("Utilization",v.Util,Dark);
+            Metric("Surplus",Num(v.Surplus),Green);Metric("Shortage",Num(v.Short),v.Short>0?Warn:Dark);
+        }
+        Txt("Hint").Text=Scope+"   /   "+when+"   /   "+UnitsText+"   /   "+(AnnualView?"12 months":ShiftLabel(key,m))+"   /   "+ScenarioTitle;
+        Txt("Insight").Text=when+"   ·   "+(AnnualView?"Utilization "+v.Util+"   /   Shortfall "+Num(v.Short)+"   /   Surplus "+Num(v.Surplus):v.Status)+"     /     "+year.Count(x=>x.Short>0)+(AnnualView?" of 12 months with a shortfall":" of 12 months with shortages")+
             (IsH&&v.Sent>0?"    ·    South → North   "+Num(v.Sent):"");
         Txt("Insight").Foreground=Ink(v.Short>0?Warn:Green);
-        Ring(v,when,key);Chart(year,m,key,rows);
-        Table(current.Lines,key,m);
+        Ring(v,when,key);
+        if(AnnualView){
+            AnnualChart(year,v,key,plans,rows);
+            var totals=resources.Select((name,i)=>new Load(plans.Sum(p=>p.Lines[i].demand),plans.Sum(p=>p.Lines[i].capacity))).ToArray();
+            Table(totals,key,m,plans);
+        }else{
+            Chart(year,m,key,rows);
+            Table(current.Lines,key,m);
+        }
+    }
+    static readonly string[] annualLabels={"Demand","Capacity","Serviced demand","Shortfall","Surplus"};
+    static decimal[] AnnualAmounts(PointValue v){return new[]{v.Need,v.Cap,v.Cover,v.Short,v.Surplus};}
+    void AnnualChart(PointValue[] year,PointValue total,int key,MonthPlan[] plans,int[][] rows){
+        ShiftActions(key,rows);
+        Ui<WrapPanel>("Legend").Children.Clear();
+        var plot=Ui<Grid>("Plot");plot.Children.Clear();plot.ColumnDefinitions.Clear();plot.RowDefinitions.Clear();
+        var bars=new StackPanel{Margin=new Thickness(0,8,0,14)};
+        plot.Children.Add(bars);
+        decimal scale=Math.Max(1,Math.Max(total.Need,total.Cap));
+        var values=AnnualAmounts(total);
+        var names=annualLabels;
+        var colors=new[]{Navy,Purple,Ocean,Scarlet,Forest};
+        for(int i=0;i<values.Length;i++){
+            bars.Children.Add(Strong(names[i]+"   "+Num(values[i]),14,colors[i]));
+            var track=new Grid{Height=12,Background=Ink("#E9EFF6"),Margin=new Thickness(0,4,0,10)};
+            foreach(decimal n in new[]{values[i],scale-values[i]})track.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength((double)n,GridUnitType.Star)});
+            track.Children.Add(new Border{Background=Ink(colors[i])});bars.Children.Add(track);
+        }
+        Ui<Border>("TransferCard").Visibility=Visibility.Collapsed;
+        ((Border)((StackPanel)Ui<UniformGrid>("Coverage").Parent).Parent).Visibility=Visibility.Collapsed;
+        var host=Ui<Border>("LineCard");host.Visibility=Visibility.Visible;
+        var body=AdvicePanel(host,"Capacity analysis outcome",LineTitle(key)+"   /   "+FiscalYear+"   /   "+UnitsText);
+        AdviceNumbers(body,names,values.Select(Num).ToArray(),new string[]{null,null,null,total.Short>0?"#FFAAA1":"White","#83EDCA"});
+        if(IsH){
+            body.Children.Add(Strong("H assembly · South → North   /   Internal Unit Transfer (IUT)",14,"#BED8F4"));
+            AdviceNumbers(body,new[]{"North Shortfall","South Surplus before IUT","IUT","North shortfall post IUT"},
+                new[]{Num(plans.Sum(p=>(decimal)p.BaseShort)),Num(plans.Sum(p=>(decimal)p.SouthSpare+p.Transfer)),Num(total.Sent),Num(plans.Sum(p=>(decimal)p.NorthShort))},
+                new string[]{null,"#83EDCA","#FFCE75",null});
+        }
+        var peak=year.Max(t=>t.Short);
+        string amount=Num(peak)+" "+UnitsText;
+        string action=processes[1].Contains(key)?"Procure "+amount+" from North or South":key==3?"Enhance PNR Capacity by "+amount:key==4?"Enhance H1 and Ennore capacity by "+amount:processes[2].Contains(key)?"Request "+amount+" of additional supplier capacity":"Enhance line capacity by "+amount;
+        body.Children.Add(Label(peak==0?"Demand is covered in all 12 months.":action+" in "+months[Array.FindIndex(year,t=>t.Short==peak)]+" to cover the peak shortfall.",15,"White",true));
+        body.Children.Add(Label("April to March totals include each month’s shifts and transfers. Surplus in one month cannot cover a shortfall in another. Utilization = annual demand ÷ annual capacity.",14,"#D6E7F7"));
+        var detailRows=new StackPanel();
+        for(int i=0;i<year.Length;i++){
+            int month=i;var v=year[i];
+            var link=new Button{Content=Label(months[i]+"   ·   Demand "+Num(v.Need)+"   /   Capacity "+Num(v.Cap)+"   /   Serviced demand "+Num(v.Cover)+"   /   Shortfall "+Num(v.Short)+"   /   Surplus "+Num(v.Surplus)+(IsH?"   /   IUT "+Num(v.Sent):""),14,Navy),HorizontalContentAlignment=HorizontalAlignment.Left,Background=Ink("White"),Margin=new Thickness(0,2,0,0)};
+            link.Click+=delegate{OpenLine(key,month);};detailRows.Children.Add(link);
+        }
+        body.Children.Add(new Expander{Header="View calculation · 12 monthly results",Foreground=Ink("White"),Content=detailRows,Margin=new Thickness(0,10,0,0)});
     }
     static string CoverageText(PointValue v){return v.Need==0?"—":(v.Cover/v.Need).ToString("0.#%");}
     void Ring(PointValue v,string when,int key){
         decimal transfer=key==3?v.Sent:0;
         var amounts=new[]{v.Cover-transfer,transfer,v.Short};
-        string[] labels={key==3?"PNR production":"Covered","Auto from South","Shortfall"};
+        string[] labels={key==3?"PNR production":AnnualView?"Serviced demand":"Covered","Auto from South",AnnualView?"Shortfall":"Shortage"};
         string[] colors={Blue,Amber,Red};
         Txt("RingTitle").Text="Demand coverage";
         Txt("RingCaption").Text=when+"   ·   "+Num(v.Need)+" "+UnitsText;
@@ -119,8 +168,8 @@ public partial class Planner {
         bool fixedCap=year.All(v=>v.Cap==year[0].Cap);
         var note=Label("Number in bar = demand",13,Navy,true);
         note.Margin=new Thickness(0,0,16,4);panel.Children.Add(note);
-        string[] captions={"Installed capacity"+(fixedCap?"  "+Num(year[0].Cap):""),"Local supply","Surplus (+)","Shortfall [ ]",resourceBox.SelectedIndex==3?"From South":"To North"};
-        string[] colors={Navy,BarBlue,BarGreen,BarRed,Amber};
+        string[] captions={"Installed capacity"+(fixedCap?"  "+Num(year[0].Cap):""),"Local supply","Surplus","Shortage ( )",resourceBox.SelectedIndex==3?"From South":"To North"};
+        string[] colors={Purple,BarBlue,BarGreen,BarRed,Amber};
         for(int i=0;i<(IsH?5:4);i++){
             var row=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(0,0,14,4)};
             row.Children.Add(new Border{Width=i==0?18:10,Height=i==0?3:10,Background=Ink(colors[i])});
@@ -200,15 +249,27 @@ public partial class Planner {
         double h=columns==12?218:154;
         const double head=27;
         for(int row=0;row<12/columns;row++)plot.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
-        plot.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(Math.Max(42,Num(top).Length*7+9))});
+        plot.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(Math.Max(52,Num(top).Length*8+14))});
         for(int i=0;i<columns;i++)plot.ColumnDefinitions.Add(new ColumnDefinition());
-        for(int row=0;row<12/columns;row++)for(int i=0;i<=4;i++){
+        for(int row=0;row<12/columns;row++){
+            var ticks=new System.Collections.Generic.List<double>();
+            foreach(var cap in year.Skip(row*columns).Take(columns).Select(v=>v.Cap).Distinct()){
+                double pos=head+2+h*(1-(double)(cap/top));
+                if(ticks.Any(t=>Math.Abs(pos-t)<18))continue;
+                ticks.Add(pos);
+                var tag=Label(Num(cap),12,"White",true);
+                tag.TextAlignment=TextAlignment.Center;
+                var badge=new Border{Child=tag,Background=Ink(Purple),CornerRadius=new CornerRadius(4),Margin=new Thickness(0,pos-9,4,0),VerticalAlignment=VerticalAlignment.Top,Height=18};
+                Grid.SetRow(badge,row);plot.Children.Add(badge);
+            }
+            for(int i=0;i<=4;i++){
             var tick=Label(Num(unit*(4-i)),12,Muted);
             double y=head+2+i*h/4;
             tick.Margin=new Thickness(0,y-8,6,0);tick.VerticalAlignment=VerticalAlignment.Top;tick.HorizontalAlignment=HorizontalAlignment.Right;
-            Grid.SetRow(tick,row);plot.Children.Add(tick);
+            Grid.SetRow(tick,row);if(!ticks.Any(t=>Math.Abs(y-t)<18))plot.Children.Add(tick);
             var rule=new Border{Height=1,Background=Ink("#D9E2EB"),VerticalAlignment=VerticalAlignment.Top,Margin=new Thickness(0,y,0,0)};
             Grid.SetColumn(rule,1);Grid.SetRow(rule,row);Grid.SetColumnSpan(rule,columns);plot.Children.Add(rule);
+            }
         }
         for(int i=0;i<12;i++){
             int index=i;var v=year[i];var body=new StackPanel();
@@ -220,8 +281,8 @@ public partial class Planner {
             if(sent>0)bar.Children.Add(new Border{Height=sent,Background=Ink(Amber)});
             bar.Children.Add(new Border{Height=Math.Max(0,cover),Background=Ink(BarBlue)});
             g.Children.Add(bar);
-            string tone=v.Short>0?Scarlet:v.Spare>0?Forest:Muted;
-            string gap=v.Short>0?"["+Num(v.Short)+"]":v.Spare>0?"+"+Num(v.Spare):"";
+            string tone=v.Short>0?Scarlet:v.Surplus>0?Forest:Muted;
+            string gap=v.Short>0?"("+Num(v.Short)+")":v.Surplus>0?Num(v.Surplus):"";
             if(gap!="")g.Children.Add(BarLabel(gap,tone,peak+5));
             if(cover>=23||peak-cover>=23){
                 double offset=(cover>=23?cover:peak)-22;
@@ -229,10 +290,11 @@ public partial class Planner {
                 amount.Margin=new Thickness(6,0,6,offset);g.Children.Add(amount);
             }else g.Children.Add(BarLabel(Num(v.Need),Ocean,peak+24));
             body.Children.Add(g);
+            if(year.Any(point=>point.Cap!=year[0].Cap))body.Children.Add(new Viewbox{Child=Label(Num(v.Cap),12,Purple,true),Height=17,StretchDirection=StretchDirection.DownOnly});
             var month=Label(months[i].Substring(0,3),14,i==m?Ocean:Navy,i==m);month.TextAlignment=TextAlignment.Center;
             month.Margin=new Thickness(0,8,0,5);body.Children.Add(month);
             string info=DetailsText(v,months[i])+"\n"+ShiftLabel(key,i);
-            string title=months[i]+" · "+(v.Short>0?"Shortfall":v.Spare>0?"Surplus":"At capacity");
+            string title=months[i]+" · "+(v.Short>0?"Shortage":v.Surplus>0?"Surplus":"At capacity");
             string summary=Scope+" · "+ShiftLabel(key,i)+"\nDemand "+Num(v.Need)+"   ·   Capacity "+Num(v.Cap)+
                 "\nCovered "+Num(v.Cover)+"   ·   "+v.Status+"\nUtilization "+v.Util+
                 (v.Sent>0?"\nAutomatic transfer · South → North "+Num(v.Sent):"");
@@ -260,7 +322,7 @@ public partial class Planner {
             while(end<year.Length&&end%columns!=0&&year[end].Cap==year[i].Cap)end++;
             double y=head+2+h*(1-(double)(year[i].Cap/top));
             double inset=end-i==columns?0:2;
-            var marker=new Border{Height=3,VerticalAlignment=VerticalAlignment.Top,Margin=new Thickness(inset,y-1.5,inset,0),Background=Ink(Navy),IsHitTestVisible=false};
+            var marker=new Border{Height=3,VerticalAlignment=VerticalAlignment.Top,Margin=new Thickness(inset,y-1.5,inset,0),Background=Ink(Purple),IsHitTestVisible=false};
             Grid.SetRow(marker,i/columns);Grid.SetColumn(marker,1+i%columns);Grid.SetColumnSpan(marker,end-i);plot.Children.Add(marker);
             i=end;
         }
@@ -273,33 +335,44 @@ public partial class Planner {
         var over=new Border{Background=Ink(v.Gap<0?Red:Mint)};Grid.SetColumn(over,1);g.Children.Add(over);
         return g;
     }
-    void Table(Load[] loads,int selected,int month){
-        Txt("TableTitle").Text="All lines · assigned load   /   "+months[month];
+    void Table(Load[] loads,int selected,int month,MonthPlan[] plans=null){
+        bool annual=plans!=null;
+        Txt("TableTitle").Text="All lines · assigned load   /   "+(annual?FiscalYear:months[month]);
         var lines=Ui<StackPanel>("Lines");lines.Children.Clear();
+        Ui<CheckBox>("Filter").Content=annual?"Shortfalls only":"Shortages only";
         bool only=Ui<CheckBox>("Filter").IsChecked==true;
-        var x=Adjusted(ParseRow(edits[month]));
-        if(x[29]<0)lines.Children.Add(Label("H2 bought outside   ·   "+Num(x[5])+" required   ·   Limit unspecified",14,Muted));
-        else if(!only||x[5]>x[29])lines.Children.Add(Label("H2 bought outside   ·   "+Num(x[5])+" required   ·   "+Num(x[29])+" limit   ·   "+new Load(x[5],x[29]).Status,15,x[5]>x[29]?Warn:Green,true));
-        if(lines.Children.Count>0)((FrameworkElement)lines.Children[0]).Tag=14;
-        if(only&&loads.All(v=>v.Gap>=0)){
-            if(x[29]<0||x[5]<=x[29])lines.Children.Add(Label("No shortages against known limits this month.",16,Green,true));
-            return;
+        if(annual){
+            var outside=edits.Select(e=>Adjusted(ParseRow(e))).ToArray();
+            decimal demand=outside.Sum(x=>(decimal)x[5]),loss=outside.Where(x=>x[29]>=0).Sum(x=>(decimal)Math.Max(0,x[5]-x[29]));
+            bool missing=outside.Any(x=>x[29]<0);
+            if(!only||missing||loss>0)lines.Children.Add(Label("H2 bought outside   ·   "+Num(demand)+" required   ·   "+(missing?"Incomplete supplier limits":Num(outside.Sum(x=>(decimal)x[29]))+" capacity")+"   ·   Known shortfall "+Num(loss),14,Muted));
+        }else{
+            var x=Adjusted(ParseRow(edits[month]));
+            if(x[29]<0)lines.Children.Add(Label("H2 bought outside   ·   "+Num(x[5])+" required   ·   Limit unspecified",14,Muted));
+            else if(!only||x[5]>x[29])lines.Children.Add(Label("H2 bought outside   ·   "+Num(x[5])+" required   ·   "+Num(x[29])+" limit   ·   "+new Load(x[5],x[29]).Status,15,x[5]>x[29]?Warn:Green,true));
+            if(lines.Children.Count>0)((FrameworkElement)lines.Children[0]).Tag=14;
+            if(only&&loads.All(v=>v.Gap>=0)){
+                if(x[29]<0||x[5]<=x[29])lines.Children.Add(Label("No shortages against known limits this month.",16,Green,true));
+                return;
+            }
         }
         for(int j=-1;j<loads.Length;j++){
             int index=j;
             bool header=j<0;
             var v=header?new Load():loads[j];
-            if((header&&compact)||(!header&&only&&v.Gap>=0))continue;
+            decimal shortage=annual&&!header?plans.Sum(p=>Math.Max(0,-p.Lines[j].Gap)):Math.Max(0,-v.Gap);
+            string balance=annual&&!header?"Shortfall "+Num(shortage)+"   /   Surplus "+Num(plans.Sum(p=>Math.Max(0,p.Lines[j].Gap))):v.Status;
+            if((header&&compact)||(!header&&only&&shortage==0))continue;
             var values=header?new[]{"Resource","Load","Capacity","Utilization","Balance"}:
-                new[]{resources[j],Num(v.demand),Num(v.capacity),v.Use,v.Status};
+                new[]{resources[j],Num(v.demand),Num(v.capacity),v.Use,balance};
             var row=new Grid();
             if(compact){
-                var p=new StackPanel();p.Children.Add(Label(values[0]+"   ·   "+values[4],15,v.Gap<0?Warn:Green,true));
+                var p=new StackPanel();p.Children.Add(Label(values[0]+"   ·   "+values[4],15,shortage>0?Warn:Green,true));
                 p.Children.Add(Label("Load "+values[1]+"   /   Capacity "+values[2]+"   /   "+values[3],14,Muted));row.Children.Add(p);
             }else{
                 foreach(int w in new[]{29,14,14,23,20})row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(w,GridUnitType.Star)});
                 for(int k=0;k<5;k++){
-                    var text=Label(values[k],header?13:15,header?Muted:k==4?(v.Gap<0?Warn:Green):Dark,k==0||k==4);
+                    var text=Label(values[k],header?13:15,header?Muted:k==4?(shortage>0?Warn:Green):Dark,k==0||k==4);
                     text.TextAlignment=k==0?TextAlignment.Left:TextAlignment.Right;
                     var cell=new DockPanel();Grid.SetColumn(cell,k);row.Children.Add(cell);
                     if(k==3&&!header){
@@ -314,6 +387,7 @@ public partial class Planner {
             btn.Click+=delegate{var line=resourceBox;line.SelectedIndex=index;Viewport.ScrollToTop();lineBox.Focus();};
             lines.Children.Add(btn);
         }
+        if(annual&&only&&!lines.Children.OfType<Button>().Any()&&!lines.Children.OfType<TextBlock>().Any())lines.Children.Add(Label("No shortfalls this year.",16,Green,true));
         lines.Children.Add(Label("A assembly uses A6 equivalents. Bought-out volumes use supplier references. Open Breakdown for calculation details.",14,Muted));
     }
 }
