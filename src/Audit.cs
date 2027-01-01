@@ -157,7 +157,7 @@ public partial class Planner {
             foreach(int i in demandFields){
                 run.Scope=FieldTitle(i);run.K=inputLines[i];
                 if(i==27||i==28)run.Check("GRW02",x[i],raw[i]);
-                else run.Check("GRW01",x[i],Math.Abs(overrides[m,i]??raw[i]),growth== -100&&overrides[m,i]<0?0:growth);
+                else run.Check("GRW01",x[i],Math.Abs(overrides[m,i]??raw[i]),IsActual(m)||growth== -100&&overrides[m,i]<0?0:growth);
             }
             for(int i=0;i<raw.Length;i++)if(raw[i]>=0&&baseline[m][i]>=0&&raw[i]!=baseline[m][i]){
                 run.Scope=FieldTitle(i);run.K=inputLines[i];

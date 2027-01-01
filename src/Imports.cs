@@ -63,7 +63,10 @@ public partial class Planner {
     // Only legacy binary slides need a conversion. The existing PPTX reader stays authoritative.
     static int[][] ReadPowerPoint(string file,int[][] current){return ParsePowerPoint(file,current,null);}
     static int[][] ParsePowerPoint(string file,int[][] current,Dictionary<string,string> trace){
-        if(!Path.GetExtension(file).Equals(".ppt",StringComparison.OrdinalIgnoreCase))return ReadSlides(file,current,trace);
+        return WithSlides(file,presentation=>ModelSlideTable(presentation,current,trace)??ReadSlides(presentation,current,trace));
+    }
+    static T WithSlides<T>(string file,Func<string,T> read){
+        if(!Path.GetExtension(file).Equals(".ppt",StringComparison.OrdinalIgnoreCase))return read(file);
         string converter=new[]{"ProgramW6432","ProgramFiles","ProgramFiles(x86)"}
             .Select(key=>Path.Combine(Environment.GetEnvironmentVariable(key)??"",@"LibreOffice\program\soffice.com"))
             .FirstOrDefault(f=>Path.IsPathRooted(f)&&File.Exists(f));
@@ -79,7 +82,8 @@ public partial class Planner {
                 if(!process.WaitForExit(90000))throw new InvalidDataException("PPT conversion timed out. Import a .pptx copy.");
                 var output=Path.Combine(folder,Path.GetFileNameWithoutExtension(file)+".pptx");
                 if(process.ExitCode!=0||!File.Exists(output))throw new InvalidDataException("Cannot convert this presentation. Import a .pptx copy.");
-                return ReadSlides(output,current,trace);
+                ValidatePlanFile(output);
+                return read(output);
             }
         }finally{
             try{Directory.Delete(folder,true);}catch(IOException){}catch(UnauthorizedAccessException){}

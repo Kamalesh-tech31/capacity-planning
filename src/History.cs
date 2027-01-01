@@ -16,6 +16,8 @@ public partial class Planner {
     string scenarioDemand,scenarioCapacity;
     int legacyShift;
     void RestoreSource(){
+        if(scenarioDemand!=null)ClearComparison();
+        activeKind=workingKind;
         legacyShift=0;scenarioEvidence=null;scenarioValues=null;loadedVersion=baselineVersion;scenarioDemand=scenarioCapacity=null;
         Txt("Source").Text="Demand   "+demandName+"     /     Capacity   "+Path.GetFileName(book);
         Txt("InputNote").Text=inputNote;
@@ -64,16 +66,20 @@ public partial class Planner {
         foreach(var r in rows)ParseRow(r.Select(n=>n<0?"":n.ToString()).ToArray());
         return rows;
     }
+    static string NewRevisionId(){
+        return DateTime.UtcNow.ToString("yyyyMMddHHmmssfffffff")+"-"+Guid.NewGuid().ToString("N").Substring(0,6);
+    }
     bool Record(string kind,string title,bool snapshot,string changes=null){
         try{
             Directory.CreateDirectory(ArchiveFolder);
-            string id=DateTime.UtcNow.ToString("yyyyMMddHHmmssfffffff")+"-"+Guid.NewGuid().ToString("N").Substring(0,6);
+            string id=NewRevisionId();
             var entry=new XElement("revision",new XAttribute("id",id),new XAttribute("kind",kind),new XAttribute("title",title),
                 new XAttribute("user",Environment.UserName),new XAttribute("when",DateTime.Now.ToString("dd MMM yyyy  HH:mm:ss")),new XAttribute("base",revision));
             if(kind=="Scenario"||kind=="Capacity import"||kind=="Capacity update"||kind=="Demand import")
                 entry.Add(new XAttribute("stream",kind=="Scenario"?"scenario":"import"));
             if(snapshot||kind=="Capacity import")entry.Add(new XAttribute("rules",RuleVersion),new XElement(ActiveEvidence));
             if(snapshot){
+                entry.Add(new XAttribute("plan",activeKind));
                 var data=edits.Select(ParseRow).ToArray();
                 for(int month=0;month<12;month++)foreach(int i in demandFields)if(overrides[month,i].HasValue)
                     entry.Add(new XElement("adjustedBase",new XAttribute("month",month),new XAttribute("field",i),overrides[month,i].Value));
@@ -126,8 +132,11 @@ public partial class Planner {
             throw new InvalidDataException("Review revision settings and growth limit.");
         int line=(int)entry.Attribute("line"),month=(int)entry.Attribute("month"),engine=(int)entry.Attribute("engine"),view=(int)entry.Attribute("view");
         if(line<0||line>=resources.Length||month<0||month>=12||view<0||view>1||engine<0||engine>(engines[line].Contains(",")?engines[line].Split(',').Length:0))throw new InvalidDataException("Unknown saved scope.");
-        overrides=SavedAdjustments(entry);if(working)baseOverrides=(decimal?[,])overrides.Clone();
-        SavedSchedule(entry);shifts=Schedule(2);
+        string kind=SavedKind(entry);
+        var adjustments=SavedAdjustments(entry);SavedSchedule(entry);
+        ClearComparison();activeKind=kind;if(working)workingKind=kind;
+        overrides=adjustments;if(working)baseOverrides=(decimal?[,])overrides.Clone();
+        shifts=Schedule(2);
         legacyShift=0;
         scenarioEvidence=entry.Element("evidence")??new XElement("evidence");
         loadedVersion=(string)entry.Attribute("rules");
@@ -150,10 +159,12 @@ public partial class Planner {
         if(!working&&(bool?)entry.Attribute("h2")==true){ChooseGroup(3);Navigate(2);}
         else Navigate(0);
     }
-    bool Dialog(string title,FrameworkElement body,string action){
-        var window=new Window{Title=title,Width=Math.Min(620,ActualWidth>0?ActualWidth:620),SizeToContent=SizeToContent.Height,
+    bool Dialog(string title,FrameworkElement body,string action,double preferred=620){
+        var window=new Window{Title=title,Width=Math.Min(preferred,ActualWidth>0?ActualWidth:preferred),MaxHeight=SystemParameters.WorkArea.Height,SizeToContent=SizeToContent.Height,
             WindowStartupLocation=WindowStartupLocation.CenterOwner,Owner=this,FontFamily=FontFamily,FontSize=16};
-        var panel=new StackPanel{Margin=new Thickness(20)};window.Content=panel;
+        var panel=new StackPanel{Margin=new Thickness(20)};
+        window.Content=new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
+        foreach(Type type in new[]{typeof(Button),typeof(ComboBox)})panel.Resources.Add(type,root.Resources[type]);
         panel.Children.Add(body);
         var buttons=new WrapPanel{Margin=new Thickness(0,16,0,0)};
         var yes=new Button{Content=action,Padding=new Thickness(16,8,16,8),MinHeight=44,IsDefault=true,Foreground=Ink("White"),Background=Ink(Ocean)};
@@ -182,7 +193,7 @@ public partial class Planner {
         string changes=Difference(rows,SavedSchedule(entry),percent,priority);
         var body=new StackPanel();
         decimal before=Enumerable.Range(0,12).Select(Working).Sum(r=>(decimal)Lcv(r)+AutoTotal(r)+Psb(r));
-        decimal after=rows.Select((r,m)=>WithEdits(r,percent,m,SavedAdjustments(entry))).Sum(r=>(decimal)Lcv(r)+AutoTotal(r)+Psb(r));
+        decimal after=rows.Select((r,m)=>WithEdits(r,percent,m,SavedAdjustments(entry),SavedKind(entry))).Sum(r=>(decimal)Lcv(r)+AutoTotal(r)+Psb(r));
         body.Children.Add(Label("Changes from the current working plan",18,Dark,true));
         body.Children.Add(Label("Saved inputs   /   "+(string)entry.Attribute("demand")+"   /   "+(string)entry.Attribute("capacity"),14,Muted));
         if((string)entry.Attribute("base")!=revision)body.Children.Add(Tile(Label("The working plan changed since this scenario was saved. Promotion replaces all months and limits.",14,"#804008",true),"#FFF0CF",9));
@@ -199,7 +210,7 @@ public partial class Planner {
         string oldDemand=demandName,oldBook=book;demandName=(string)entry.Attribute("demand")??"Saved demand";book=(string)entry.Attribute("capacity")??"Saved capacity";
         if(!Record("Working plan","Promoted · "+(string)entry.Attribute("title"),true)){Txt("Source").Text=old;demandName=oldDemand;book=oldBook;return;}
         SaveCapacity(rows,book,ActiveEvidence);baselineVersion=RuleVersion;
-        inputNote="Working plan promoted from a saved scenario.";RestoreSource();
+        workingKind=activeKind;inputNote="Working plan promoted from a saved scenario.";RestoreSource();
         baseOverrides=(decimal?[,])overrides.Clone();baseline=CopyPlan(rows);sample=rows;CaptureSettings();baseGrowth=growth;baseShifts=(int[])shifts.Clone();trialTitle="Working plan";ShowMonth();Navigate(0);
     }
     static string TransferNote(XElement entry){
@@ -211,7 +222,8 @@ public partial class Planner {
     void ShowHistory(){
         var list=Ui<StackPanel>("Entries");list.Children.Clear();
         try{
-            var entries=HistoryRows().Where(x=>x.Attribute("stream")!=null).ToArray();
+            var visibleKinds=new[]{"Demand import","Capacity import","Capacity update","Scenario"};
+            var entries=HistoryRows().Where(x=>x.Attribute("stream")!=null&&visibleKinds.Contains((string)x.Attribute("kind"))).ToArray();
             var tabs=new WrapPanel{Margin=new Thickness(0,0,0,14)};list.Children.Add(tabs);
             foreach(bool scenario in new[]{false,true}){
                 string key=scenario?"scenario":"import";
@@ -229,7 +241,7 @@ public partial class Planner {
                 string kind=(string)item.Attribute("kind");
                 bool scenario=kind=="Scenario",capacity=kind.StartsWith("Capacity");
                 string name=(string)item.Attribute("title");
-                string tag=scenario?"What-if":capacity?"Capacity":"Demand";
+                string tag=scenario?"What-if":capacity?"Capacity":SavedKind(item);
                 var row=new DockPanel{LastChildFill=true,Margin=new Thickness(4,4,0,4)};
                 var badge=Tile(Label(tag,13,capacity?Forest:Ocean,true),capacity?"#DBF3E7":"#E4F0FF",7);
                 badge.Width=90;badge.Margin=new Thickness(0,0,14,0);row.Children.Add(badge);
@@ -257,7 +269,7 @@ public partial class Planner {
                     try{
                         if(capacity){body.Children.Add(Label(name+"   /   Saved locally",14,Navy,true));return;}
                         var data=Rows(item);
-                        body.Children.Add(Label(Totals(scenario?data.Select((x,m)=>WithEdits(x,(decimal)item.Attribute("growth"),m,SavedAdjustments(item))).ToArray():data),15,Navy,true));
+                        body.Children.Add(Label(Totals(scenario?data.Select((x,m)=>WithEdits(x,(decimal)item.Attribute("growth"),m,SavedAdjustments(item),SavedKind(item))).ToArray():data),15,Navy,true));
                         body.Children.Add(Label("Capacity   "+(string)item.Attribute("capacity")+(scenario?"    /    "+(string)item.Attribute("scope"):""),14,Muted));
                         if(scenario)body.Children.Add(new Expander{Header="Input changes",Content=Label(item.Element("changes").Value,14,Muted)});
                         else{
@@ -265,10 +277,13 @@ public partial class Planner {
                             var audit=item.Element("review");
                             if(audit!=null)body.Children.Add(Label(audit.HasElements?"Edited before import\n"+String.Join("\n",audit.Elements("edit").Select(x=>x.Value)):"Applied as parsed",14,audit.HasElements?Ocean:Forest,true));
                         }
-                        if(source==null)return;
+                        if(source==null&&(scenario||savedCapacity==null))return;
                         var bar=new WrapPanel{Margin=new Thickness(0,10,0,0)};
                         var open=new Button{Content="Open as scenario",Background=Ink("#DCEBFD"),Foreground=Ink(Ocean)};
-                        open.Click+=delegate{try{if(DiscardTrial())LoadRevision(item,false);}catch(Exception ex){Notice(ex.Message);}};
+                        if(!scenario&&(source==null||item.Attribute("plan")==null)){
+                            open.Content=item.Attribute("plan")==null?"Identify and open plan":"Open as baseline";
+                            open.Click+=delegate{if(DiscardTrial())SelectSavedPlan(item);};
+                        }else open.Click+=delegate{try{if(DiscardTrial())LoadRevision(item,false);}catch(Exception ex){Notice(ex.Message);}};
                         bar.Children.Add(open);
                         if(scenario){
                             var review=new Button{Content="Review & promote",Foreground=Ink("White"),Background=Ink(Ocean),Margin=new Thickness(6,0,0,0)};

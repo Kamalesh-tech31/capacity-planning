@@ -13,8 +13,9 @@ using System.Xml.Linq;
 // Capacity-only module adapted from AL005-Capacity-Only / Developer/src/Workspace.cs.
 // Use the planner's limit registry, working revision and monthly editor.
 public partial class Planner {
-    bool Practice {get{return String.Equals(Path.GetFileName(scenarioCapacity??book),"Practice-Capacity.xlsx",StringComparison.OrdinalIgnoreCase)
-        ||ActiveEvidence.Elements("input").Any(e=>String.Equals((string)e.Attribute("file"),"Practice-Capacity.xlsx",StringComparison.OrdinalIgnoreCase)&&!demandFields.Contains((int)e.Attribute("field")));}}
+    static bool PracticeFile(string file){return String.Equals(Path.GetFileNameWithoutExtension(file),"Practice-Capacity",StringComparison.OrdinalIgnoreCase);}
+    bool Practice {get{return PracticeFile(scenarioCapacity??book)
+        ||ActiveEvidence.Elements("input").Any(e=>PracticeFile((string)e.Attribute("file"))&&!demandFields.Contains((int)e.Attribute("field")));}}
     int[][] savedCapacity;
     string CapacityPath {get{return Path.Combine(ArchiveFolder,"Settings","Capacity.xml");}}
     static int[] capacityFields {get{return Enumerable.Range(0,fields.Length).Except(demandFields).ToArray();}}
@@ -58,7 +59,7 @@ public partial class Planner {
         if(!start)return;
         Txt("StartHint").Text=ready&&Practice?"Practice capacity is fictional. Replace it to plan production, or import demand to test.":ready?"Your capacity is ready. Import demand to open Overview.":"Import capacity first, then demand to open Overview.";
         Txt("CapacityTitle").Text=ready?"Capacity saved":"Production capacity";
-        Txt("CapacityHint").Text=ready?book+"   ·   Saved on this PC":"Choose an Excel workbook (.xls or .xlsx). Review the limits and save them on this PC.";
+        Txt("CapacityHint").Text=ready?book+"   ·   Saved on this PC":"Choose Excel or a PowerPoint table. Review the limits and save them on this PC.";
         Btn("StartCapacity").Content=ready?"Replace capacity":"Import capacity";
         Btn("StartCapacity").Foreground=Ink(ready?Ocean:"White");
         Btn("StartCapacity").Background=Ink(ready?"#DFEDFC":Ocean);
@@ -157,9 +158,48 @@ public partial class Planner {
         if(kind!=null&&kind!="n"&&kind!="str")return "Invalid cell";
         return value;
     }
+    // Reuse the editable capacity review and its resource/shift validation for slides.
+    static CapacityDraft ReadCapacitySlides(string path,CapacityDraft draft){
+        XNamespace a="http://schemas.openxmlformats.org/drawingml/2006/main";
+        string[] required={"ENGINEAGGREGATE","PLANT","WORKINGSHIFTS","CAPACITYMONTH2S","CAPACITYMONTH3S"};
+        using(var stream=File.OpenRead(path))
+        using(var zip=new ZipArchive(stream,ZipArchiveMode.Read)){
+            int slide=0;
+            foreach(string part in OrderedParts(zip,"ppt","presentation","sldId")){
+                slide++;
+                int tableId=0;
+                foreach(var table in XmlPart(zip,part).Descendants(a+"tbl")){
+                    tableId++;
+                    var rows=table.Elements(a+"tr").Select(tr=>tr.Elements(a+"tc").Select(cell=>
+                        String.Concat(cell.Descendants(a+"t").Select(t=>t.Value)).Trim()).ToArray()).ToArray();
+                    if(rows.Length==0)continue;
+                    var header=rows[0].Select(v=>ImportKey(v).Replace("CAPCITY","CAPACITY")).ToArray();
+                    if(required.Any(k=>header.Count(h=>h==k)!=1))
+                        throw new InvalidDataException("Check the capacity table on slide "+slide+". Use each of the five practice headers once.");
+                    var cols=required.Select(k=>Array.IndexOf(header,k)).ToArray();
+                    for(int r=1;r<rows.Length;r++){
+                        string loc="Slide "+slide+" · table "+tableId+" · row "+(r+1);
+                        if(rows[r].Length!=header.Length)throw new InvalidDataException("Check merged cells at "+loc+".");
+                        var v=cols.Select(i=>rows[r][i]).ToArray();
+                        if(v.All(String.IsNullOrWhiteSpace))continue;
+                        draft.Add(v[0],v[1],ImportKey(v[2]),v[3],v[4],false);
+                        draft.Rows.Last().RefTwo=loc+" · column "+(cols[3]+1);
+                        draft.Rows.Last().RefThree=loc+" · column "+(cols[4]+1);
+                    }
+                }
+            }
+        }
+        if(draft.Rows.Count==0)throw new InvalidDataException("Use an editable PowerPoint capacity table with the five practice headers.");
+        return draft;
+    }
     static CapacityDraft ReadCapacityFile(string file){
         var draft=new CapacityDraft{FileName=Path.GetFileName(file)};
-        if(new FileInfo(file).Length>25*1024*1024)throw new InvalidDataException("Choose an Excel file under 25 MB.");
+        if(new FileInfo(file).Length>25*1024*1024)throw new InvalidDataException("Choose a file under 25 MB.");
+        string ext=Path.GetExtension(file).ToLowerInvariant();
+        if(ext==".pptx"||ext==".ppt"){
+            ValidatePlanFile(file);
+            return WithSlides(file,path=>ReadCapacitySlides(path,draft));
+        }
         if(Path.GetExtension(file).Equals(".xls",StringComparison.OrdinalIgnoreCase)){
             var locations=new Dictionary<string[],string>();
             var rows=LegacyRows(file,"CAPACITY",locations).ToArray();

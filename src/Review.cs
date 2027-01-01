@@ -54,12 +54,12 @@ public partial class Planner {
             Grid.SetRow(element,r);Grid.SetColumn(element,m+1);grid.Children.Add(element);
         }
     }
-    bool Review(int[][] data,string file,string note,int side=0){
-        var window=BuildReview(data,file,note,side);
+    bool Review(int[][] data,string file,string note,int side=0,int frozen=0){
+        var window=BuildReview(data,file,note,side,frozen);
         window.Owner=this;
         return window.ShowDialog()==true;
     }
-    Window BuildReview(int[][] data,string file,string note,int side=0){
+    Window BuildReview(int[][] data,string file,string note,int side=0,int frozen=0){
         var window=new Window{Title="Review import",WindowStartupLocation=WindowStartupLocation.CenterOwner,
             Width=Math.Min(1300,SystemParameters.WorkArea.Width),Height=Math.Min(900,SystemParameters.WorkArea.Height),
             Background=Ink("#F5F8FA"),FontFamily=FontFamily,FontSize=15};
@@ -146,8 +146,11 @@ public partial class Planner {
             string caption=FieldTitle(k);
             ReviewLine(demandFields.Contains(k)?demand:cap,caption,m=>{
                 string old=raw[m][index];
-                var edit=new TextBox{IsReadOnly=side==3||(side==2&&demandFields.Contains(index))||(side==1&&!demandFields.Contains(index)),Name="Field"+index+"Month"+m,Text=old,Margin=new Thickness(1),Padding=new Thickness(4,0,4,0),TextAlignment=TextAlignment.Right,
+                var edit=new TextBox{IsReadOnly=(m<frozen&&demandFields.Contains(index))||side==3||(side==2&&demandFields.Contains(index))||(side==1&&!demandFields.Contains(index)),Name="Field"+index+"Month"+m,Text=old,Margin=new Thickness(1),Padding=new Thickness(4,0,4,0),TextAlignment=TextAlignment.Right,
                     VerticalContentAlignment=VerticalAlignment.Center,ToolTip=caption+"  /  "+months[m]+"  /  Original   "+(old==""?"Unspecified":old)};
+                if(m<frozen&&demandFields.Contains(index)){
+                    edit.Background=Ink("#E5F4F1");edit.ToolTip="Frozen actual   /   "+months[m];
+                }
                 AutomationProperties.SetName(edit,caption+" "+months[m]);
                 edit.TextChanged+=delegate{
                     raw[m][index]=edit.Text;edit.Background=Ink(edit.Text==old?"White":"#FFF1D8");refresh();

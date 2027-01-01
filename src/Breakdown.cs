@@ -273,7 +273,7 @@ public partial class Planner {
         list.Children.Add(Label("Load by line",16,Navy,true));
         var legend=new WrapPanel{Margin=new Thickness(0,5,0,8)};
         var names=new[]{"Local","Surplus","Shortfall","Limit","South supply"};
-        var colors=new[]{Ocean,BarGreen,Red,Navy,Amber};
+        var colors=new[]{PlanColor(activeKind),BarGreen,BarRed,Navy,IutYellow};
         for(int i=0;i<(breakTab==1?5:4);i++){
             legend.Children.Add(new Border{Width=i==3?3:9,Height=11,Background=Ink(colors[i]),Margin=new Thickness(0,0,4,0)});
             legend.Children.Add(Label(names[i]+"   ",12,Muted,true));
@@ -288,7 +288,7 @@ public partial class Planner {
             var track=new Grid{Height=15,Background=Ink("#EAF0F7"),Margin=new Thickness(0,6,0,0)};
             decimal local=item.Unknown?item.Need:item.Need-item.Short-Math.Max(0,item.Support);
             var parts=new[]{local,Math.Abs(item.Support),item.Surplus,item.Short,max-Math.Max(item.Need,item.Cap)};
-            var fills=new[]{item.Unknown?"#9DAFC0":Ocean,Amber,BarGreen,Red,"Transparent"};
+            var fills=new[]{item.Unknown?"#9DAFC0":PlanColor(activeKind),IutYellow,BarGreen,BarRed,"Transparent"};
             for(int j=0;j<parts.Length;j++){
                 track.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength((double)parts[j],GridUnitType.Star)});
                 var section=new Border{Background=Ink(fills[j])};Grid.SetColumn(section,j);track.Children.Add(section);

@@ -49,23 +49,29 @@ public partial class Planner : Window {
     }
     static int[][] ReadDemand(string file,int[][] source){return ParseDemand(file,source,null);}
     static int[][] ParseDemand(string file,int[][] source,System.Collections.Generic.Dictionary<string,string> trace){
-        var data=CopyPlan(source,true);
-        var names=new[]{"Period","AutoH4","AutoH6_2V","AutoH6_4V","A4","A6","PSB_H2","PSB_H4","PSB_H6","P15","ZD30","PSB_A6","PSB_P15","MHCV_ZD30","SPD_Eng","SPD_Blocks","PSB_ZD30"};
         var locations=new Dictionary<string[],string>();
         var records=WorkbookRows(file,"DEMAND",locations).Where(r=>r.Any(c=>!String.IsNullOrWhiteSpace(c)))
             .SkipWhile(r=>!InputHeader(r,"DEMAND")).Take(14).ToArray();
         if(records.Length==0&&Path.GetExtension(file).Equals(".xlsx",StringComparison.OrdinalIgnoreCase))return ReadBookInputs(file,source,trace);
+        return ParseModelTable(records,source,trace,locations);
+    }
+    static int[][] ParseModelTable(string[][] records,int[][] source,Dictionary<string,string> trace,Dictionary<string[],string> locations){
+        var names=new[]{"Period","AutoH4","AutoH6_2V","AutoH6_4V","A4","A6","PSB_H2","PSB_H4","PSB_H6","P15","ZD30","PSB_A6","PSB_P15","MHCV_ZD30","SPD_Eng","SPD_Blocks","PSB_ZD30"};
+        var data=CopyPlan(source,true);
         if(records.Length!=13)throw new InvalidDataException("Expected a Period header and 12 monthly demand rows.");
         var keys=names.Select(ImportKey).ToArray();
         var headers=records[0].Select(ImportKey).ToArray();
+        if(records.Skip(1).Any(r=>r.Length!=headers.Length||r.Where((v,i)=>!String.IsNullOrWhiteSpace(v)&&headers[i]=="").Any()))
+            throw new InvalidDataException("Check for missing headers or inconsistent columns.");
         if(headers.Any(h=>h!=""&&!keys.Contains(h)))throw new InvalidDataException("Unexpected column in demand table.");
         if(headers.Where(h=>h!="").GroupBy(h=>h).Any(g=>g.Count()>1))throw new InvalidDataException("Duplicate demand column.");
         var columns=keys.Select(k=>Array.IndexOf(headers,k)).ToArray();
         for(int j=0;j<=10;j++)if(columns[j]<0)throw new InvalidDataException("Missing demand column "+names[j]);
-        var values=records.Skip(1).OrderBy(r=>r[columns[0]],StringComparer.Ordinal).ToArray();
-        for(int m=0;m<12;m++){
-            var row=values[m];
-            if((row[columns[0]]??"").Trim()!=MonthKey(m))throw new InvalidDataException("Expected "+MonthKey(m));
+        var seen=new HashSet<int>();
+        foreach(var row in records.Skip(1)){
+            string periodKey=(row[columns[0]]??"").Trim();
+            int m=Array.IndexOf(Enumerable.Range(0,12).Select(MonthKey).ToArray(),periodKey);
+            if(m<0||!seen.Add(m))throw new InvalidDataException("Duplicate or invalid FY27 period: "+periodKey+". Use YYYY-MM.");
             for(int j=1;j<names.Length;j++){
                 if(trace!=null)trace[demandFields[j-1].ToString()]=columns[j]<0?"Optional column absent · zero":names[j]+"  /  column "+(columns[j]+1);
                 if(columns[j]<0)continue;
@@ -267,7 +273,10 @@ public partial class Planner : Window {
         int m=period.SelectedIndex;
         int[] x=null;
         try{x=Adjusted(ParseRow(edits[m]),m);}catch(InvalidDataException){}
-        for(int i=0;i<inputs.Length;i++) inputs[i].Text=x!=null&&demandFields.Contains(i)?x[i].ToString():edits[m][i];
+        for(int i=0;i<inputs.Length;i++){
+            inputs[i].Text=x!=null&&demandFields.Contains(i)?x[i].ToString():edits[m][i];
+            if(demandFields.Contains(i))((DockPanel)inputs[i].Parent).IsEnabled=!IsActual(m);
+        }
         loading=false;RefreshView();
     }
     [STAThread] public static void Main(){

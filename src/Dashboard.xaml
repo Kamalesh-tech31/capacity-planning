@@ -129,7 +129,7 @@
      <Border Height="1" Background="#355575" Margin="6,14"/>
 
      <Button x:Name="ApplyOptions" Content="View results" Background="{StaticResource Accent}" Foreground="White" Visibility="Collapsed"/>
-     <TextBlock x:Name="Offline" Text="FY 2026–27   /   Offline" Foreground="#D3E6F8" FontSize="13" Margin="8,16"/>
+     <TextBlock x:Name="Offline" Text="Offline" Foreground="#D3E6F8" FontSize="13" Margin="8,16"/>
     </StackPanel>
    </ScrollViewer>
   </Border>
@@ -138,7 +138,6 @@
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <DockPanel LastChildFill="False">
      <Button x:Name="Options" Content="Options" Background="#DBE9F7" Foreground="#092848" FontSize="14" Padding="10,4" Margin="0,0,16,0" AutomationProperties.Name="Show or hide options"/>
-     <TextBlock x:Name="ReportFiscal" Text="FY 2026 – 27" FontWeight="SemiBold" Foreground="#102B49"/>
     </DockPanel>
     <WrapPanel x:Name="Actions" HorizontalAlignment="Right">
      <Button x:Name="Import" Content="Import demand" Padding="12,5" FontSize="14" Background="#054D95" Foreground="White" Margin="0,0,6,0"/>
@@ -153,7 +152,7 @@
      <StackPanel x:Name="Identity">
       <TextBlock x:Name="PageTitle" FontSize="27" FontWeight="Bold" Foreground="{StaticResource Text}"/>
       <WrapPanel Margin="0,4,0,0">
-       <TextBlock x:Name="Source" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,0,12,0"/>
+       <TextBlock x:Name="Source" Visibility="Collapsed" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,0,12,0"/>
        <TextBlock x:Name="Draft" Foreground="#054D95" FontSize="13" FontWeight="SemiBold"/>
       </WrapPanel>
      </StackPanel>
@@ -208,23 +207,34 @@
      <Grid x:Name="Charts">
       <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-      <Border Style="{StaticResource Sheet}" x:Name="PlotCard">
+      <Border Style="{StaticResource Sheet}" x:Name="PlotCard" Padding="12,10">
        <StackPanel>
-        <WrapPanel>
-         <StackPanel x:Name="ChartHead" VerticalAlignment="Center">
-          <TextBlock Text="Demand vs capacity" FontSize="21" FontWeight="SemiBold"/>
-          <TextBlock x:Name="Hint" FontSize="13" Foreground="{StaticResource Muted}" Margin="0,4,8,0"/>
-         </StackPanel>
-        </WrapPanel>
-        <WrapPanel x:Name="Legend" Margin="0,14,0,8"/>
-        <Grid x:Name="Plot" Margin="0,6,0,8"/>
+        <StackPanel x:Name="ChartHead">
+         <Viewbox StretchDirection="DownOnly">
+         <DockPanel x:Name="PlotToolbar">
+          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+           <CheckBox x:Name="CompareToggle" Content="Compare" MinHeight="32" FontSize="13" ToolTip="Compare up to three other plans"/>
+           <Button x:Name="EditComparisons" Content="Edit" MinHeight="30" Padding="7,2" FontSize="12" Background="#E4EFFC" Foreground="#054D95" Margin="5,0,0,0" Visibility="Collapsed"/>
+          </StackPanel>
+          <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" Margin="0,0,4,0">
+           <TextBlock x:Name="PlotTitle" Text="Demand vs capacity" TextWrapping="NoWrap" FontSize="19" FontWeight="SemiBold"/>
+          </Viewbox>
+         </DockPanel>
+         </Viewbox>
+         <TextBlock x:Name="Hint" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,1,0,0"/>
+        </StackPanel>
+        <WrapPanel x:Name="Legend" Margin="0,8,0,2"/>
+        <Viewbox StretchDirection="DownOnly" x:Name="PlotFit">
+         <Grid x:Name="Plot" Margin="0,3,0,4"/>
+        </Viewbox>
+        <StackPanel x:Name="ComparisonPanel" Visibility="Collapsed"/>
         <Border Background="#F1F5FB" CornerRadius="8" Padding="10,6" Margin="0,0,0,10">
          <WrapPanel x:Name="ShiftActions"/>
         </Border>
         <TextBlock x:Name="Insight" FontWeight="SemiBold" FontSize="14"/>
        </StackPanel>
       </Border>
-      <Border x:Name="RingCard" Style="{StaticResource Sheet}" Grid.Column="1" Width="302" Margin="14,0,0,14">
+      <Border x:Name="RingCard" Padding="12,12" Style="{StaticResource Sheet}" Grid.Column="1" Width="302" Margin="14,0,0,14">
        <StackPanel>
         <TextBlock x:Name="RingTitle" FontSize="19" FontWeight="SemiBold"/>
         <TextBlock x:Name="RingCaption" FontSize="14" Foreground="{StaticResource Muted}" Margin="0,4,0,0"/>
@@ -311,7 +321,7 @@
     <StackPanel x:Name="Rules" Visibility="Collapsed"/>
     <Border x:Name="Log" Style="{StaticResource Sheet}" Visibility="Collapsed"><StackPanel x:Name="Entries"/></Border>
     <WrapPanel x:Name="Foot"><Button x:Name="Sample" Content="Try sample" Foreground="{StaticResource Accent}" Background="Transparent"/>
-     <TextBlock Text="Offline   /   FY 2026–27" Foreground="{StaticResource Muted}" FontSize="13"/>
+     <TextBlock Text="Offline" Foreground="{StaticResource Muted}" FontSize="13"/>
     </WrapPanel>
    </StackPanel>
   </ScrollViewer>

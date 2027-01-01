@@ -7,6 +7,7 @@ using System.Windows.Automation;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
+using System.Xml.Linq;
 
 public partial class Planner {
     static readonly string[] navIds={"Overview","Inputs","Details","Annual","History","RulesNav"};
@@ -69,10 +70,128 @@ public partial class Planner {
         };
         return page;
     }
+    Button demandPicker;
+    TextBlock demandCaption;
+    void BuildPlanHeader(){
+        var toggle=Btn("Options");
+        var left=(DockPanel)toggle.Parent;
+        left.Children.Remove(toggle);
+
+        var brand=Ui<StackPanel>("ReportBrand");
+        brand.Margin=new Thickness(0,0,0,18);
+        brand.Children.RemoveAt(0);
+        toggle.Content=new Path{Data=Geometry.Parse("M2,5 H22 M2,12 H22 M2,19 H22"),Stroke=Brushes.White,
+            StrokeThickness=2,StrokeStartLineCap=PenLineCap.Round,StrokeEndLineCap=PenLineCap.Round,
+            Width=24,Height=24,VerticalAlignment=VerticalAlignment.Center};
+        toggle.Width=44;toggle.Padding=new Thickness(0);toggle.Margin=new Thickness(0);
+        toggle.Background=Brushes.Transparent;toggle.HorizontalContentAlignment=HorizontalAlignment.Center;
+        brand.Children.Insert(0,toggle);
+        var title=(TextBlock)brand.Children[1];
+        title.Margin=new Thickness(6,0,0,0);title.FontSize=16;
+
+        var content=new DockPanel();
+        var arrow=new Path{Data=Geometry.Parse("M0,0 L5,5 L10,0"),Stroke=Ink(Navy),StrokeThickness=1.7,
+            VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(12,0,0,0)};
+        DockPanel.SetDock(arrow,Dock.Right);content.Children.Add(arrow);
+        demandCaption=new TextBlock{TextWrapping=TextWrapping.NoWrap,TextTrimming=TextTrimming.CharacterEllipsis,
+            Foreground=Ink(Navy),FontSize=15,VerticalAlignment=VerticalAlignment.Center};
+        content.Children.Add(demandCaption);
+        demandPicker=new Button{Content=content,HorizontalContentAlignment=HorizontalAlignment.Stretch,
+            MaxWidth=400,HorizontalAlignment=HorizontalAlignment.Left,Padding=new Thickness(12,5,12,5)};
+        demandPicker.Click+=delegate{ShowDemandMenu();};
+        demandPicker.PreviewKeyDown+=delegate(object sender,KeyEventArgs e){
+            if(e.Key==Key.F4||(e.SystemKey==Key.Down&&Keyboard.Modifiers==ModifierKeys.Alt)){
+                e.Handled=true;ShowDemandMenu();
+            }
+        };
+        ToolTipService.SetShowOnDisabled(demandPicker,true);
+        left.LastChildFill=true;left.Children.Add(demandPicker);
+
+        // Leave the separate startup and import handlers intact.
+        Btn("Import").Visibility=Btn("Capacity").Visibility=Visibility.Collapsed;
+        var actions=Ui<WrapPanel>("Actions");
+        var export=new Button{Content="Export",Background=Ink(Ocean),Foreground=Brushes.White,FontSize=14,
+            Padding=new Thickness(14,5,14,5),IsEnabled=false,ToolTip="Export is not available yet."};
+        ToolTipService.SetShowOnDisabled(export,true);
+        BuildComparison();
+        actions.Children.Add(export);
+        var header=Ui<Grid>("Header");
+        header.ColumnDefinitions.Add(new ColumnDefinition());
+        header.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
+        Grid.SetColumn(actions,1);actions.Margin=new Thickness(8,0,0,0);
+    }
+    void RefreshDemandPicker(){
+        UpdateComparisonControls();
+        demandCaption.Text=source==null?"Select baseline":activeKind;
+        demandPicker.IsEnabled=savedCapacity!=null;
+        demandPicker.ToolTip=savedCapacity==null?"Set up capacity first.":"Select baseline";
+        AutomationProperties.SetName(demandPicker,source==null?demandCaption.Text:"Baseline "+activeKind);
+    }
+    // Build on demand, so just-accepted imports are available immediately and after restart.
+    void ShowDemandMenu(){
+        if(busy||savedCapacity==null)return;
+        var menu=new ContextMenu{PlacementTarget=demandPicker,Placement=PlacementMode.Bottom,
+            MinWidth=Math.Min(225,ActualWidth-24),MaxWidth=Math.Min(320,ActualWidth-24),MaxHeight=Math.Min(490,SystemParameters.WorkArea.Height-32)};
+        var add=new MenuItem{Header="Import demand",ToolTip="Excel or PowerPoint",Padding=new Thickness(10,8,10,8),
+            Foreground=Ink(Ocean),FontWeight=FontWeights.SemiBold};
+        add.Click+=delegate{Pick();};
+        menu.Items.Add(add);
+        var limitsItem=new MenuItem{Header="Update capacity",ToolTip="Excel or PowerPoint",Padding=add.Padding,Foreground=Ink(Muted)};
+        limitsItem.Click+=delegate{Pick(true);};menu.Items.Add(limitsItem);
+        menu.Items.Add(new Separator());
+        try{
+            var saved=PlanCategories();
+            if(saved.Length==0)menu.Items.Add(new MenuItem{Header="No saved plans",IsEnabled=false});
+            foreach(var entry in saved){
+                string kind=SavedKind(entry);
+                bool selected=source!=null&&kind==activeKind;
+                var row=new Border{Child=Label(kind,14,selected?"White":Navy,true),Padding=new Thickness(10,6,10,6),
+                    CornerRadius=new CornerRadius(5),Background=selected?Ink(Ocean):Brushes.Transparent};
+                var option=new MenuItem{Header=row,Padding=new Thickness(0,1,0,1),
+                    HorizontalContentAlignment=HorizontalAlignment.Stretch};
+                AutomationProperties.SetName(option,kind);
+                AutomationProperties.SetItemStatus(option,selected?"Baseline":"");
+                option.Click+=delegate{if(!busy&&savedCapacity!=null&&DiscardTrial())OpenSavedDemand(entry);};
+                menu.Items.Add(option);
+            }
+        }catch(Exception ex){Notice("Could not read saved demands. "+ex.Message);}
+        menu.IsOpen=true;
+    }
+    // Both callers have already checked capacity and confirmed any unsaved changes.
+    void OpenSavedDemand(XElement entry){
+        int[][] data;
+        XElement evidence;
+        try{
+            // Historical rows also hold old capacity limits. Only restore demand and its sources.
+            var saved=Rows(entry);
+            data=CopyPlan(savedCapacity);
+            for(int m=0;m<data.Length;m++)foreach(int i in demandFields)data[m][i]=saved[m][i];
+            var prior=entry.Element("evidence")??new XElement("evidence");
+            evidence=new XElement("evidence",
+                baseEvidence.Elements("input").Where(e=>!demandFields.Contains((int)e.Attribute("field"))),
+                prior.Elements("input").Where(e=>demandFields.Contains((int)e.Attribute("field"))),
+                prior.Elements("ppt"));
+        }catch(Exception ex){Notice("Cannot open this demand. "+ex.Message);return;}
+        var schedule=source==null?null:baseShifts;
+        if(basePriority!=null)SetPriorities(basePriority);
+        scenarioHistory=false;
+        revision=(string)entry.Attribute("id")??"";
+        demandName=(string)entry.Attribute("demand");
+        workingKind=SavedKind(entry);
+        inputNote=PeriodRule(workingKind);
+        baseEvidence=evidence;source=data;
+        Activate(data,demandName);
+        baselineVersion=loadedVersion=(string)entry.Attribute("rules");
+        if(schedule!=null){
+            baseShifts=schedule;shifts=(int[])schedule.Clone();ShowMonth();
+        }
+    }
+
     int heatColumns=12;
     void BuildNavigation(){
         EnableScrolling(Viewport);
         EnableScrolling(Ui<ScrollViewer>("NavScroll"));
+        BuildPlanHeader();
 
         for(int i=0;i<navIds.Length;i++){
             int id=i;var b=Btn(navIds[i]);
@@ -85,7 +204,7 @@ public partial class Planner {
             AutomationProperties.SetName(b,navTitles[i]);
             b.Click+=delegate{if(smallWindow)ToggleRail(false);Navigate(id);};
         }
-        Btn("Options").Click+=delegate{ToggleRail(Ui<Border>("Rail").Visibility!=Visibility.Visible);};
+        Btn("Options").Click+=delegate{ToggleRail(!railOpen);};
         Btn("ApplyOptions").Click+=delegate{ToggleRail(false);};
         root.SizeChanged+=delegate{LayoutRail();};
         Ui<StackPanel>("Page").SizeChanged+=delegate(object sender,SizeChangedEventArgs change){
@@ -95,9 +214,9 @@ public partial class Planner {
             Ui<StackPanel>("Identity").Width=Math.Max(140,w-43);
             LayoutEditor(w);
             Ui<UniformGrid>("Coverage").Columns=w>=940?12:w>=528?6:w>=340?4:2;
-            bool split=w>=902;
+            bool split=w>=785;
             var card=Ui<Border>("RingCard");
-            card.Width=split?Math.Min(320,w*.267):Double.NaN;
+            card.Width=split?Math.Max(212,Math.Min(280,w*.24)):Double.NaN;
             card.Margin=split?new Thickness(14,0,0,14):new Thickness(0,0,0,14);
             Grid.SetColumn(card,split?1:0);Grid.SetRow(card,split?0:1);
             compact=w<600;if(tab==5)LayoutRules(w);
@@ -106,27 +225,35 @@ public partial class Planner {
         };
         LayoutRail();
     }
-    bool smallWindow,layoutSet;
+    bool smallWindow,layoutSet,railOpen;
     void ToggleRail(bool open){
-        Ui<Border>("Rail").Visibility=open?Visibility.Visible:Visibility.Collapsed;
-        Viewport.Visibility=smallWindow&&open?Visibility.Collapsed:Visibility.Visible;
-        Btn("ApplyOptions").Visibility=smallWindow?Visibility.Visible:Visibility.Collapsed;
+        railOpen=open;
+        bool drawer=smallWindow&&open;
+        Ui<Border>("Rail").Width=drawer?root.ActualWidth:open?216:68;
+        Viewport.Visibility=Ui<Border>("TopBar").Visibility=drawer?Visibility.Collapsed:Visibility.Visible;
+        var labels=open?Visibility.Visible:Visibility.Collapsed;
+        Ui<StackPanel>("ReportBrand").Children[1].Visibility=labels;
+        Txt("Offline").Visibility=labels;
+        Btn("ApplyOptions").Visibility=drawer?Visibility.Visible:Visibility.Collapsed;
         Btn("ApplyOptions").Content="Close navigation";
-        Btn("Options").Content=smallWindow&&open?"Close":"Menu";
+        string hint=open?"Collapse navigation":"Expand navigation";
+        Btn("Options").ToolTip=hint;
+        AutomationProperties.SetName(Btn("Options"),hint);
+        foreach(var name in navIds){
+            var button=Btn(name);
+            ((StackPanel)button.Content).Children[1].Visibility=labels;
+            button.HorizontalContentAlignment=open?HorizontalAlignment.Left:HorizontalAlignment.Center;
+            button.Padding=open?new Thickness(10,9,10,9):new Thickness(0,9,0,9);
+            button.Margin=new Thickness(0,0,open?4:2,4);
+        }
     }
     void LayoutRail(){
         double w=root.ActualWidth>0?root.ActualWidth:Width;
-        bool small=w<1150;
-        if(!layoutSet||small!=smallWindow){smallWindow=small;ToggleRail(!small);layoutSet=true;}
-        Ui<Border>("Rail").Width=small?w:216;
+        bool small=w<660;
+        if(!layoutSet||small!=smallWindow){smallWindow=small;ToggleRail(false);layoutSet=true;}
+        else if(small&&railOpen)Ui<Border>("Rail").Width=w;
         Ui<Grid>("Header").Margin=new Thickness(w<600?8:18,8,w<600?8:18,8);
-        Grid.SetRow(Ui<WrapPanel>("Actions"),w<620?1:0);
-        Ui<WrapPanel>("Actions").Margin=new Thickness(0,w<620?6:0,0,0);
-        Ui<WrapPanel>("Actions").HorizontalAlignment=w<620?HorizontalAlignment.Left:HorizontalAlignment.Right;
         Ui<StackPanel>("Page").Margin=w<600?new Thickness(10):new Thickness(22,16,22,24);
-        foreach(var name in navIds){
-            var b=Btn(name);b.Margin=new Thickness(0,0,4,3);b.Padding=new Thickness(10,9,10,9);
-        }
     }
     void SwitchPage(){
         for(int i=0;i<pages.Length;i++){
@@ -142,6 +269,7 @@ public partial class Planner {
             Ui<FrameworkElement>(pages[i]).Visibility=selected&&(source!=null||i>=4)&&(i==1||i==5||invalid<0)?Visibility.Visible:Visibility.Collapsed;
         }
         ShowStart();
+        RefreshDemandPicker();
         Txt("PageTitle").Text=tab==0?"Capacity overview":navTitles[tab];
         Ui<TextBlock>("PracticeWarning").Visibility=source!=null&&tab!=4&&Practice?Visibility.Visible:Visibility.Collapsed;
         Txt("Draft").Text=source==null?"":dirty?"Temporary scenario":trialTitle;

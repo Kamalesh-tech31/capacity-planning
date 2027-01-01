@@ -1,6 +1,6 @@
 # Engine Planner · Formula handbook
 
-**FY 2026–27 · Rule set FY27.4 · 140 formulas and checks in 23 categories**
+**FY 2026–27 · Rule set FY27.5 · 140 formulas and checks in 23 categories**
 
 This guide covers the offline Windows planner. Use **Ctrl+6 → Formula register** and search an ID to see the same definition in the app. Select **Calculation trace** to inspect recorded inputs, the substituted Excel expression and the C# source. **Verification report** lists exceptions and exports the review workbook and PDF.
 
@@ -18,10 +18,10 @@ This guide covers the offline Windows planner. Use **Ctrl+6 → Formula register
 ## Planning rules
 
 - Start new plans and reopen revisions at 2 Shifts wherever that option exists. Historical schedules stay intact.
-- Global growth applies once per eligible field across all twelve months. The editor works in adjusted units. The popover rounds percentage changes to whole engines and clamps decreases at zero.
-- Green covers demand. Yellow means a net shortfall of up to 10% of installed capacity, inclusive. Red means more than 10%. Missing limits are grey. The heatmap shows local demand.
+- Growth applies once per eligible projected field. The first 3, 6 or 9 months of a 3+9, 6+6 or 9+3 revision retain actuals. The editor works in adjusted units. The popover rounds percentage changes to whole engines and clamps decreases at zero.
+- On the demand and capacity chart, each plan uses its own blue. Yellow shows IUT, red shows any unmet demand and light green shows surplus. The heatmap retains its separate risk thresholds. Green means covered, yellow means a net shortfall of up to 10% of installed capacity and red means more than 10%. Missing limits are grey.
 - H-Series and A-Series assembly use local capacity first. Either region can supply unmet orders. H1 and Ennore share Southern H demand. A-Series shipments use whole engines and each plant’s own A4 conversion factor.
-- Sum actual IUT by direction across months. Annual net balance uses annual installed capacity plus net support less annual demand. Monthly shortfalls remain visible for scheduling.
+- Sum modelled IUT by direction across months. On the comparison chart, incoming support is within local demand and outbound work stacks above local demand. The printed value is always demand. Annual net balance uses annual installed capacity plus net support less annual demand. Monthly shortfalls remain visible for scheduling.
 - Monthly skew equals 100 minus monthly demand divided by the twelve-month average times 100. Zero annual demand produces zero skew.
 
 ## Worked example · July 2026
@@ -247,7 +247,7 @@ Divide one planning category's annual engines by all annual planning engines. Ro
 
 **ROUND(Input × (1 + Growth ÷ 100), 0)**
 
-Apply the growth percentage to each eligible source quantity before routing. Round each result independently, with halfway values away from zero. For example, 15 with 10% growth becomes 17.
+Use zero growth for frozen actual months. Apply the selected growth rate to projected quantities before routing. Round each result independently, with halfway values away from zero. For example, 15 with 10% growth becomes 17.
 
 - **Where to look** — What-if / Monthly inputs · Overview / Demand increase · What-if / All engines
 - **Implementation** — [Scenario.cs · Scaled · line 162](src/Scenario.cs#L162)

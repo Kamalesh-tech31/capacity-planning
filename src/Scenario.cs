@@ -14,7 +14,7 @@ public partial class Planner {
     static int[] Schedule(int shift){return Enumerable.Repeat(shift,12*resources.Length).ToArray();}
     int[] shifts=Schedule(2),baseShifts=Schedule(2);
     static int Slot(int key,int month){return month*resources.Length+key;}
-    string ScenarioTitle {get{return "Growth  "+growth.ToString("0.####")+"%";}}
+    string ScenarioTitle {get{return "Projection growth  "+growth.ToString("0.####")+"%";}}
     string BaseShiftLabel(int key,int month){return ShiftLabel(key,month,baseline[month],baseShifts);}
     string ShiftLabel(int key,int month){return ShiftLabel(key,month,ParseRow(edits[month]),shifts);}
     static string ShiftLabel(int key,int month,int[] row,int[] schedule){
@@ -100,7 +100,7 @@ public partial class Planner {
         reset.Click+=delegate{viewBox.SelectedIndex=0;familyBox.SelectedIndex=processBox.SelectedIndex=0;ChooseFilters(true,true);period.SelectedIndex=CurrentPeriod;SetGrowth(baseGrowth);Ui<CheckBox>("Filter").IsChecked=false;ShowMonth();};
         Ui<WrapPanel>("PlanningRow").Children.Add(reset);
         var tune=Ui<WrapPanel>("Tuning");
-        growthBox=Choice(tune,"Demand increase (%)",155,new[]{"0%","10%","20%","33%","Custom"},0);
+        growthBox=Choice(tune,"Projection growth",155,new[]{"0%","10%","20%","33%","Custom"},0);
         custom=new TextBox{Height=44,VerticalContentAlignment=VerticalAlignment.Center,Padding=new Thickness(8,0,8,0)};
         var group=new WrapPanel();
         Field(group,"Growth (%)",custom,95);
@@ -125,8 +125,10 @@ public partial class Planner {
     void SizeChart(){
         double width=Ui<StackPanel>("Page").ActualWidth;
         var card=Ui<Border>("RingCard");
-        double available=width-(Double.IsNaN(card.Width)?0:card.Width+14)-46;
+        double available=width-(Double.IsNaN(card.Width)?0:card.Width+14)-26;
         Ui<StackPanel>("ChartHead").Width=Math.Max(160,available);
+        Ui<DockPanel>("PlotToolbar").Width=Math.Max(360,available);
+        Ui<Grid>("Plot").Width=Math.Max(548,available);
         Ui<WrapPanel>("Tuning").MaxWidth=Math.Max(180,width);
     }
     void ApplyGrowth(){
@@ -148,14 +150,15 @@ public partial class Planner {
         if(value<0)return rate== -100?-value:-value*(1+rate/100);
         return value*(1+rate/100);
     }
-    static int[] WithEdits(int[] raw,decimal rate,int m,decimal?[,] values){
+    static int[] WithEdits(int[] raw,decimal rate,int m,decimal?[,] values,string kind){
+        if(m<ActualMonths(kind))return (int[])raw.Clone();
         var x=Scaled(raw,rate);
         foreach(int i in demandFields)if(values[m,i].HasValue)
             x[i]=(int)Math.Min(19999998,decimal.Round(AdjustedQuantity(values[m,i].Value,rate),0,MidpointRounding.AwayFromZero));
         return x;
     }
-    int[] Adjusted(int[] original,int m){return WithEdits(original,growth,m,overrides);}
-    int[] Working(int m){return WithEdits(baseline[m],baseGrowth,m,baseOverrides);}
+    int[] Adjusted(int[] original,int m){return WithEdits(original,growth,m,overrides,activeKind);}
+    int[] Working(int m){return WithEdits(baseline[m],baseGrowth,m,baseOverrides,workingKind);}
     static int[] Scaled(int[] original,decimal percentage){
         var row=(int[])original.Clone();
         foreach(int i in demandFields)if(i!=27&&i!=28)
