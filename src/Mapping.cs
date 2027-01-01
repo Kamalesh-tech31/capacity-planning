@@ -66,7 +66,7 @@ public partial class Planner {
             var expected=new DateTime(2026,4,1).AddMonths(m);
             double serial;
             bool date=double.TryParse(text,NumberStyles.Float,CultureInfo.InvariantCulture,out serial)&&serial>=expected.ToOADate()&&serial<expected.AddMonths(1).ToOADate();
-            if(!date&&text!=MonthKey(m)&&text!=months[m]&&text!=expected.ToString("MMMyy",CultureInfo.InvariantCulture).Insert(3,"'"))
+            if(!date&&MonthIndex(text)!=m&&text!=MonthKey(m)&&text!=months[m]&&text!=expected.ToString("MMMyy",CultureInfo.InvariantCulture).Insert(3,"'"))
                 throw new InvalidDataException("Expected "+months[m]+" at "+key+". Check worksheet, direction and period range.");
             used.Add(key);
         }
@@ -86,12 +86,12 @@ public partial class Planner {
         }
     }
     int[][] MapFields(MappedSheet[] sheets,int[][] current,bool capacity,out string note){
-        var win=new Window{Title="Map monthly Excel fields",Owner=this,WindowStartupLocation=WindowStartupLocation.CenterOwner,
+        var win=new Window{Title="Map monthly fields",Owner=this,WindowStartupLocation=WindowStartupLocation.CenterOwner,
             Width=Math.Min(920,SystemParameters.WorkArea.Width),Height=Math.Min(720,SystemParameters.WorkArea.Height),FontFamily=FontFamily,FontSize=16};
         var rootPanel=new DockPanel{Margin=new Thickness(20)};win.Content=rootPanel;
         var top=new StackPanel();DockPanel.SetDock(top,Dock.Top);rootPanel.Children.Add(top);
         top.Children.Add(Label(capacity?"Map line and machining limits":"Map engine demand",22,Dark,true));
-        top.Children.Add(Label("Choose the first month header and the first quantity for each field. Only mapped fields will change. Each range spans April 2026 to March 2027.",15,Muted));
+        top.Children.Add(Label("Choose the first month header and the first quantity for each field. For MPB, map all core fields. Missing optional splits start at zero. Each range spans April 2026 to March 2027.",15,Muted));
         var options=new WrapPanel{Margin=new Thickness(0,16,0,8)};top.Children.Add(options);
         var sheet=Choice(options,"Worksheet",210,sheets.Select(s=>s.Name).ToArray(),0);
         var way=Choice(options,"Months run",160,new[]{"Across columns","Down rows"},0);
@@ -148,7 +148,7 @@ public partial class Planner {
                 }
                 data=MapMonthly(sheets[sheet.SelectedIndex],current,way.SelectedIndex==0,header.Text,map);
                 CaptureMapping(sheets[sheet.SelectedIndex],way.SelectedIndex==0,map);
-                resultNote=sheet.SelectedItem+" · "+String.Join(", ",map.Select(p=>FieldTitle(p.Key)+" from "+p.Value))+". All other fields retained.";
+                resultNote=sheet.SelectedItem+" · "+String.Join(", ",map.Select(p=>FieldTitle(p.Key)+" from "+p.Value))+(pendingKind!=null&&!capacity&&ActualMonths(pendingKind)>0?". Unmapped optional splits start at zero.":". All other fields retained.");
                 win.DialogResult=true;
             }catch(Exception e){error.Text=e.Message;}
         };

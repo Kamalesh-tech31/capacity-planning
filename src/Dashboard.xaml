@@ -119,9 +119,11 @@
   <Border DockPanel.Dock="Left" Background="#08284B" Width="216" x:Name="Rail">
    <ScrollViewer x:Name="NavScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
     <StackPanel Margin="12,16,10,12">
-     <StackPanel Orientation="Horizontal" x:Name="ReportBrand" Margin="8,5,0,26">
-      <Path Data="M0,24 V13 H6 V24 Z M10,24 V7 H16 V24 Z M20,24 V1 H26 V24 Z" Stroke="#9CD3FF" StrokeThickness="2" StrokeLineJoin="Round" VerticalAlignment="Center"/>
-      <TextBlock Text="Engine Planner" FontWeight="Bold" FontSize="18" Foreground="White" Margin="12,0,0,0"/>
+     <StackPanel Orientation="Horizontal" x:Name="ReportBrand" Margin="1,1,0,18">
+      <Button x:Name="Options" Background="Transparent" Width="40" Padding="0" Foreground="White">
+       <Path Data="M1,3 H23 M1,11 H23 M1,19 H23" Stroke="#E4F2FF" StrokeThickness="2" Width="24" Height="22"/>
+      </Button>
+      <TextBlock Text="Engine Planner" FontWeight="Bold" FontSize="16" Foreground="White" Margin="12,0,0,0"/>
      </StackPanel>
      <StackPanel x:Name="Nav">
       <Button x:Name="Overview"/><Button x:Name="Inputs"/><Button x:Name="Details"/><Button x:Name="Annual"/><Button x:Name="History"/><Button x:Name="RulesNav"/>
@@ -137,7 +139,7 @@
    <Grid x:Name="Header" Margin="18,8">
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <DockPanel LastChildFill="False">
-     <Button x:Name="Options" Content="Options" Background="#DBE9F7" Foreground="#092848" FontSize="14" Padding="10,4" Margin="0,0,16,0" AutomationProperties.Name="Show or hide options"/>
+     <Button x:Name="Baseline" Background="White" Foreground="#092848" FontSize="14" Padding="10,5" Margin="0,0,14,0" AutomationProperties.Name="Select baseline"/>
      <TextBlock x:Name="ReportFiscal" Text="FY 2026 – 27" FontWeight="SemiBold" Foreground="#102B49"/>
     </DockPanel>
     <WrapPanel x:Name="Actions" HorizontalAlignment="Right">
@@ -204,13 +206,19 @@
       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
       <Border Style="{StaticResource Sheet}" x:Name="PlotCard">
        <StackPanel>
-        <WrapPanel>
-         <StackPanel x:Name="ChartHead" VerticalAlignment="Center">
+        <Grid>
+         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+         <StackPanel x:Name="ChartHead" VerticalAlignment="Top">
           <TextBlock Text="Demand vs capacity" FontSize="21" FontWeight="SemiBold"/>
           <TextBlock x:Name="Hint" FontSize="13" Foreground="{StaticResource Muted}" Margin="0,4,8,0"/>
          </StackPanel>
-        </WrapPanel>
+         <WrapPanel x:Name="CompareActions" HorizontalAlignment="Right" VerticalAlignment="Top">
+          <CheckBox x:Name="CompareToggle" Content="Compare plans" FontSize="15" FontWeight="SemiBold" Foreground="#054D95" VerticalAlignment="Center"/>
+          <Button x:Name="EditComparisons" Background="#DBE9F7" Padding="10,4" Margin="12,0,0,0" FontSize="13" Visibility="Collapsed"/>
+         </WrapPanel>
+        </Grid>
         <WrapPanel x:Name="Legend" Margin="0,14,0,8"/>
+        <StackPanel x:Name="ComparisonPanel"/>
         <Grid x:Name="Plot" Margin="0,6,0,8"/>
         <Border Background="#F1F5FB" CornerRadius="8" Padding="10,6" Margin="0,0,0,10">
          <WrapPanel x:Name="ShiftActions"/>
@@ -233,6 +241,9 @@
        </StackPanel>
       </Border>
      </Grid>
+     <Border x:Name="CompareSummary" Style="{StaticResource Sheet}" Visibility="Collapsed">
+      <StackPanel x:Name="CompareInsights"/>
+     </Border>
      <StackPanel x:Name="OverviewAdvice">
       <Border x:Name="TransferCard" Visibility="Collapsed"/>
       <Border x:Name="LineCard" Visibility="Collapsed"/>

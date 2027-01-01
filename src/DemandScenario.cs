@@ -61,6 +61,7 @@ public partial class Planner {
         return result;
     }
     void SetDemand(int m,int i,int units){
+        if(IsActual(m))throw new InvalidOperationException("Actual demand is locked.");
         decimal exact=growth== -100?-units:units/(1+growth/100);
         overrides[m,i]=growth==0?(decimal?)null:exact;
         edits[m][i]=Math.Min(9999999,decimal.Round(Math.Abs(exact),0,MidpointRounding.AwayFromZero)).ToString();
@@ -117,6 +118,7 @@ public partial class Planner {
     }
     void CommitDemand(DemandChange change,int family){
         int m=change.Month;
+        if(IsActual(m))throw new InvalidOperationException("Actual demand is locked.");
         var old=Adjusted(ParseRow(edits[m]),m);
         foreach(int i in families[family].SelectMany(j=>pools[j]))
             if(old[i]!=change.Values[i])SetDemand(m,i,change.Values[i]);

@@ -71,7 +71,7 @@ public partial class Planner {
     }
     int heatColumns=12;
     void BuildNavigation(){
-        EnableScrolling(Viewport);
+        EnableScrolling(Viewport);BuildPlanHeader();
         EnableScrolling(Ui<ScrollViewer>("NavScroll"));
 
         for(int i=0;i<navIds.Length;i++){
@@ -85,7 +85,7 @@ public partial class Planner {
             AutomationProperties.SetName(b,navTitles[i]);
             b.Click+=delegate{if(smallWindow)ToggleRail(false);Navigate(id);};
         }
-        Btn("Options").Click+=delegate{ToggleRail(Ui<Border>("Rail").Visibility!=Visibility.Visible);};
+        Btn("Options").Click+=delegate{ToggleRail(!railOpen);};
         Btn("ApplyOptions").Click+=delegate{ToggleRail(false);};
         root.SizeChanged+=delegate{LayoutRail();};
         Ui<StackPanel>("Page").SizeChanged+=delegate(object sender,SizeChangedEventArgs change){
@@ -106,27 +106,39 @@ public partial class Planner {
         };
         LayoutRail();
     }
-    bool smallWindow,layoutSet;
+    bool smallWindow,layoutSet,railOpen;
     void ToggleRail(bool open){
-        Ui<Border>("Rail").Visibility=open?Visibility.Visible:Visibility.Collapsed;
-        Viewport.Visibility=smallWindow&&open?Visibility.Collapsed:Visibility.Visible;
-        Btn("ApplyOptions").Visibility=smallWindow?Visibility.Visible:Visibility.Collapsed;
+        railOpen=open;
+        bool drawer=smallWindow&&open;
+        Ui<Border>("Rail").Width=drawer?root.ActualWidth:open?216:68;
+        Viewport.Visibility=Ui<Border>("TopBar").Visibility=drawer?Visibility.Collapsed:Visibility.Visible;
+        var labels=open?Visibility.Visible:Visibility.Collapsed;
+        Ui<StackPanel>("ReportBrand").Children[1].Visibility=labels;
+        Txt("Offline").Visibility=labels;
+        Btn("ApplyOptions").Visibility=drawer?Visibility.Visible:Visibility.Collapsed;
         Btn("ApplyOptions").Content="Close navigation";
-        Btn("Options").Content=smallWindow&&open?"Close":"Menu";
+        string hint=open?"Collapse navigation":"Expand navigation";
+        Btn("Options").ToolTip=hint;
+        AutomationProperties.SetName(Btn("Options"),hint);
+        foreach(var name in navIds){
+            var button=Btn(name);
+            ((StackPanel)button.Content).Children[1].Visibility=labels;
+            button.HorizontalContentAlignment=open?HorizontalAlignment.Left:HorizontalAlignment.Center;
+            button.Padding=open?new Thickness(10,9,10,9):new Thickness(0,9,0,9);
+            button.Margin=new Thickness(0,0,open?4:2,4);
+        }
     }
     void LayoutRail(){
         double w=root.ActualWidth>0?root.ActualWidth:Width;
-        bool small=w<1150;
-        if(!layoutSet||small!=smallWindow){smallWindow=small;ToggleRail(!small);layoutSet=true;}
-        Ui<Border>("Rail").Width=small?w:216;
+        bool small=w<720;
+        if(!layoutSet||small!=smallWindow){smallWindow=small;ToggleRail(false);layoutSet=true;}
+        else if(small&&railOpen)Ui<Border>("Rail").Width=w;
+        Grid.SetRow(Ui<WrapPanel>("Actions"),small?1:0);
+        Ui<WrapPanel>("Actions").HorizontalAlignment=small?HorizontalAlignment.Left:HorizontalAlignment.Right;
+        Ui<WrapPanel>("Actions").Margin=new Thickness(0,small?6:0,0,0);
+        Txt("ReportFiscal").Visibility=w<540?Visibility.Collapsed:Visibility.Visible;
         Ui<Grid>("Header").Margin=new Thickness(w<600?8:18,8,w<600?8:18,8);
-        Grid.SetRow(Ui<WrapPanel>("Actions"),w<620?1:0);
-        Ui<WrapPanel>("Actions").Margin=new Thickness(0,w<620?6:0,0,0);
-        Ui<WrapPanel>("Actions").HorizontalAlignment=w<620?HorizontalAlignment.Left:HorizontalAlignment.Right;
         Ui<StackPanel>("Page").Margin=w<600?new Thickness(10):new Thickness(22,16,22,24);
-        foreach(var name in navIds){
-            var b=Btn(name);b.Margin=new Thickness(0,0,4,3);b.Padding=new Thickness(10,9,10,9);
-        }
     }
     void SwitchPage(){
         for(int i=0;i<pages.Length;i++){
@@ -141,7 +153,7 @@ public partial class Planner {
             AutomationProperties.SetItemStatus(b,selected?"Current page":"");
             Ui<FrameworkElement>(pages[i]).Visibility=selected&&(source!=null||i>=4)&&(i==1||i==5||invalid<0)?Visibility.Visible:Visibility.Collapsed;
         }
-        ShowStart();
+        ShowStart();RefreshDemandPicker();
         Txt("PageTitle").Text=tab==0?"Capacity overview":navTitles[tab];
         Ui<TextBlock>("PracticeWarning").Visibility=source!=null&&tab!=4&&Practice?Visibility.Visible:Visibility.Collapsed;
         Txt("Draft").Text=source==null?"":dirty?"Temporary scenario":trialTitle;

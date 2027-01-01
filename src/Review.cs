@@ -129,7 +129,7 @@ public partial class Planner {
                     overview.Children.Add(Tile(Label((deck?"PowerPoint totals reconciled   ·   "+Num(original+spd)+" total  −  "+Num(spd)+" SPD  =  ":"12 valid months   ·   ")+Num(original)+" parsed engines"+(edited?"     →     "+Num(next)+" after edits":""),15,Forest,true),"#E2F5EC",12));
                     overview.Children.Add(Tile(Label("PSB A6 → Auto     /     PSB P15 and all ZD30 → LCV     /     PSB H2, H4 and H6 → PSB\nUse Source check to compare the parsed and proposed values by month.",14,Navy),"#EFF5FC",12));
                     int selected=monthPick.SelectedIndex;
-                    if(selected>=0)TraceDemand(audit,data[selected],temp[selected],deck);
+                    if(selected>=0)TraceDemand(audit,data[selected],temp[selected],deck,selected);
                 }
                 status.Foreground=Ink(edited?Warn:Muted);
                 status.Text=edited?"Edited scenario. Original total was "+Num(data.Sum(x=>Lcv(x)+AutoTotal(x)+Psb(x)))+". Source files remain unchanged.":
@@ -146,7 +146,7 @@ public partial class Planner {
             string caption=FieldTitle(k);
             ReviewLine(demandFields.Contains(k)?demand:cap,caption,m=>{
                 string old=raw[m][index];
-                var edit=new TextBox{IsReadOnly=side==3||(side==2&&demandFields.Contains(index))||(side==1&&!demandFields.Contains(index)),Name="Field"+index+"Month"+m,Text=old,Margin=new Thickness(1),Padding=new Thickness(4,0,4,0),TextAlignment=TextAlignment.Right,
+                var edit=new TextBox{Background=Ink(m<ActualMonths(pendingKind)&&demandFields.Contains(index)?"#E1EFF9":"White"),IsReadOnly=(m<ActualMonths(pendingKind)&&demandFields.Contains(index))||side==3||(side==2&&demandFields.Contains(index))||(side==1&&!demandFields.Contains(index)),Name="Field"+index+"Month"+m,Text=old,Margin=new Thickness(1),Padding=new Thickness(4,0,4,0),TextAlignment=TextAlignment.Right,
                     VerticalContentAlignment=VerticalAlignment.Center,ToolTip=caption+"  /  "+months[m]+"  /  Original   "+(old==""?"Unspecified":old)};
                 AutomationProperties.SetName(edit,caption+" "+months[m]);
                 edit.TextChanged+=delegate{
@@ -189,14 +189,14 @@ public partial class Planner {
         return new Border{Child=grid,Background=Ink(header?Navy:changed?"#FFF0CF":alternate?"#EFF5FB":"White")};
     }
     static readonly string[] deckIds={"MHCV/H4TOTAL","MHCV/H6TOTAL","Variant/H64","Variant/A4","MHCV/A6TOTAL","PSB/H2","PSB/H4","PSB/H6","LCV/P15","LCV/ZD30","PSB/A6","PSB/P15","MHCV/ZD30ENGINE","Summary/SPDENG","Summary/CYLBLOCKFORSPD","PSB/ZD30"};
-    void TraceDemand(StackPanel panel,int[] original,int[] proposed,bool deck){
+    void TraceDemand(StackPanel panel,int[] original,int[] proposed,bool deck,int month){
         panel.MinWidth=740;panel.Margin=new Thickness(0,12,0,0);
         int[] widths={18,42,11,11,18};
         panel.Children.Add(DetailLine(new[]{"Input","Source","Parsed","Proposed","Counts toward"},widths,true));
 
         for(int j=0;j<demandFields.Length;j++){
             int i=demandFields[j];string at;
-            if(!importTrace.TryGetValue(deck?deckIds[j]:i.ToString(),out at))at=deck?"Optional row absent · zero":"Workbook / mapped field";
+            if(!importTrace.TryGetValue((deck?deckIds[j]:i.ToString())+"@"+month,out at)&&!importTrace.TryGetValue(deck?deckIds[j]:i.ToString(),out at))at=deck?"Optional row absent · zero":"Workbook / mapped field";
             if(deck&&i==1)at+=" less H6 4V";
             string group=DemandGroup(i);
             panel.Children.Add(DetailLine(new[]{FieldTitle(i),at,Num(original[i]),Num(proposed[i]),group},widths,false,j%2==0,original[i]!=proposed[i]));

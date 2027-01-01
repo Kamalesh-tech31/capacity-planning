@@ -236,7 +236,8 @@ public partial class Planner {
             step("FY with SPD",Num(auto+lcv+psb)+" + "+Num(spd),Num(auto+lcv+psb+spd),"Excludes blocks");
         }
         if(id==0||growth!=0)step("Original demand",RouteText(k,raw,growth==0?p:new MonthPlan(raw,true,orders,shifts,m,siteWeights[m])),Num(v.Original),"Before growth");
-        if(growth!=0)step("Growth","Round each eligible field to whole engines, ties away from zero. Exclude SPD.", Signed(growth)+"%","What-if");
+        if(IsActual(m))step("Actual","Locked at source","0%","Actual");
+        else if(growth!=0)step("Growth","Round each eligible field to whole engines, ties away from zero. Exclude SPD.", Signed(growth)+"%","What-if");
         if(h){
             int cumulative=0;
             for(int j=0;j<3;j++){
@@ -317,7 +318,7 @@ public partial class Planner {
         SelectEditor(0);
         inputs[i].Focus();
     }
-    const string RuleVersion="FY27.4",NoReference="Source reference unavailable for this revision.";
+    const string RuleVersion="FY27.5",NoReference="Source reference unavailable for this revision.";
     string loadedVersion=RuleVersion,baselineVersion=RuleVersion;
     XElement baseEvidence=new XElement("evidence"),scenarioEvidence;
     XElement ActiveEvidence {get{return scenarioEvidence??baseEvidence;}}
@@ -380,7 +381,11 @@ public partial class Planner {
             }
             if(deck&&i==1)at+=" less H6 4V ("+importTrace["Variant/H64@"+m]+")";
             int parsed=(parsedInputs??rows)[m][i];
-            return EvidenceItem(m,i,file,at,parsed<0?"blank":parsed.ToString(),rows[m][i]);
+            var item=EvidenceItem(m,i,file,at,parsed<0?"blank":parsed.ToString(),rows[m][i]);
+            string operands;
+            if(!capacity&&importTrace.TryGetValue("reconcile"+i+"@"+m,out operands))
+                item.SetAttributeValue("reconcile",operands);
+            return item;
         },updating);
         if(deck&&!capacity)evidence.Add(importTrace.Where(t=>t.Key.StartsWith("#")).Select(t=>XElement.Parse(t.Value)));
         return evidence;
@@ -408,7 +413,7 @@ public partial class Planner {
                 if(saved!=raw[i])path+=" → temporary override "+Quantity(raw[i]);
                 panel.Children.Add(Label(path,14,Muted));
             }else panel.Children.Add(Label(NoReference,14,Muted));
-            if(demand&&growth!=0&&i!=27&&i!=28)
+            if(demand&&!IsActual(ruleMonth)&&growth!=0&&i!=27&&i!=28)
                 panel.Children.Add(Label(Num(Math.Abs(overrides[ruleMonth,i]??raw[i]))+" × "+(growth== -100&&overrides[ruleMonth,i]<0?1:1+growth/100)+" → "+Num(x[i])+" after rounding",14,Ocean));
             details.Children.Add(new Expander{Header=Label(FieldTitle(i)+"   ·   "+Quantity(x[i])+"   /   "+group,14,Navy,true),Content=panel,Padding=new Thickness(5)});
         }

@@ -77,10 +77,8 @@ public partial class Planner {
         if(tab==3){Heatmap(plans,rows);return;}
         key=FocusKey;
         var current=plans[m];
-        var groups=matches.GroupBy(SegmentName).ToArray();
-        var names=groups.Select(g=>g.Key).ToArray();
-        var series=groups.Select(g=>plans.Select((p,j)=>PointValue.Sum(g.Select(k=>OverviewPoint(rows[j],p,k)).ToArray())).ToArray()).ToArray();
-        var year=Enumerable.Range(0,12).Select(i=>PointValue.Sum(series.Select(line=>line[i]).ToArray())).ToArray();
+        var first=GroupSeries(activeKind,rows,plans,rows.Select(Adjusted).ToArray(),true);
+        var year=first.Values;
         var v=AnnualView?PointValue.Sum(year):year[m];string when=AnnualView?FiscalYear:months[m];
         if(!AnnualView){
             if(!Combined)ShowPlan(plans,m,key,rows[m]);
@@ -114,19 +112,20 @@ public partial class Planner {
             var totals=resources.Select((name,i)=>new Load(plans.Sum(p=>p.Lines[i].demand),plans.Sum(p=>p.Lines[i].capacity))).ToArray();
             Table(totals,Combined?-1:key,m,plans);
         }else{
-            var demand=series.Select(line=>line.Select(point=>point.Need).ToArray()).ToArray();
-            // Shared assembly capacity belongs to the line, so split only its demand by model.
-            if(processBox.SelectedIndex==1&&familyBox.SelectedIndex>0&&lineBox.SelectedIndex==0&&engines[key].Contains(",")){
-                names=engines[key].Split(',');
-                var adjusted=rows.Select(Adjusted).ToArray();
-                demand=names.Select((name,model)=>plans.Select((p,j)=>matches.Sum(k=>AssemblyNeed(k,adjusted[j],p,model))).ToArray()).ToArray();
-            }
-            Chart(year,m,key,rows,names,demand);
+            Chart(year,m,key,rows,first.Names,first.Mix);
             Table(current.Lines,Combined?-1:key,m);
         }
+        RenderComparison(first,rows);
     }
     static readonly string[] annualLabels={"Demand","Capacity","Serviced demand","Shortfall","Surplus"};
     static decimal[] AnnualAmounts(PointValue v){return new[]{v.Need,v.Cap,v.Cover,v.Short,v.Surplus};}
+    const string AxisInk="#829AB4",GridInk="#D9E2EB";
+    static decimal ChartCeiling(decimal peak){
+        decimal max=Math.Max(1,peak);
+        decimal step=(decimal)Math.Pow(10,Math.Floor(Math.Log10((double)max/4)));
+        decimal unit=new[]{1m,1.5m,2m,2.5m,3m,4m,5m,6m,8m,10m}.First(n=>n*step*4>=max)*step;
+        return unit*4;
+    }
     void AnnualChart(PointValue[] year,PointValue total,int key,MonthPlan[] plans,int[][] rows){
         ShiftActions(key,rows);
         Ui<WrapPanel>("Legend").Children.Clear();
@@ -134,7 +133,7 @@ public partial class Planner {
         var bars=new StackPanel{Margin=new Thickness(0,8,0,14)};
         plot.Children.Add(bars);
         var values=AnnualAmounts(total);
-        decimal scale=Math.Max(1,values.Max());
+        decimal scale=ChartCeiling(values.Max());
         var names=annualLabels;
         var colors=new[]{Navy,Purple,Ocean,total.Short>0?Scarlet:Forest,Forest};
         for(int i=0;i<values.Length;i++){
@@ -143,6 +142,18 @@ public partial class Planner {
             foreach(decimal n in new[]{values[i],scale-values[i]})track.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength((double)n,GridUnitType.Star)});
             track.Children.Add(new Border{Background=Ink(colors[i])});bars.Children.Add(track);
         }
+        var ticks=new Grid{Height=26,Margin=new Thickness(0,0,0,3)};
+        ticks.Children.Add(new Border{Height=1,VerticalAlignment=VerticalAlignment.Top,Background=Ink(AxisInk)});
+        for(int i=0;i<4;i++)ticks.ColumnDefinitions.Add(new ColumnDefinition());
+        for(int i=0;i<=4;i++){
+            var tick=new Border{Width=1,Height=5,Background=Ink(AxisInk),VerticalAlignment=VerticalAlignment.Top,
+                HorizontalAlignment=i==4?HorizontalAlignment.Right:HorizontalAlignment.Left};
+            Grid.SetColumn(tick,Math.Min(i,3));ticks.Children.Add(tick);
+            var mark=new Viewbox{Child=Label(Num(scale*i/4),12,Muted,true),StretchDirection=StretchDirection.DownOnly,
+                Height=18,VerticalAlignment=VerticalAlignment.Bottom,HorizontalAlignment=i==0?HorizontalAlignment.Left:i==4?HorizontalAlignment.Right:HorizontalAlignment.Center};
+            Grid.SetColumn(mark,Math.Max(0,i-1));Grid.SetColumnSpan(mark,i==0||i==4?1:2);ticks.Children.Add(mark);
+        }
+        bars.Children.Add(ticks);
         Ui<Border>("TransferCard").Visibility=Visibility.Collapsed;
         var host=Ui<Border>("LineCard");host.Visibility=Visibility.Visible;
         var body=AdvicePanel(host,"Capacity analysis outcome",Scope+"   /   "+FiscalYear+"   /   "+UnitsText);
@@ -300,20 +311,38 @@ public partial class Planner {
     static decimal Skew(decimal demand,decimal annual){
         return annual<=0?0:decimal.Round(100-demand*1200/annual,0,MidpointRounding.AwayFromZero);
     }
+    const double BarHead=30;
+    static string GapTone(PointValue v){return v.Short>0?Scarlet:v.Surplus>0?Forest:Muted;}
+    // Single-plan and grouped views share the original stack order and balance labels.
+    static Grid DemandBar(PointValue v,decimal[] mix,string[] colors,double height,decimal top,double inset,bool h2){
+        var slot=new Grid{Height=height+BarHead,Background=Brushes.Transparent};
+        var bar=new StackPanel{MaxWidth=54,Margin=new Thickness(inset,0,inset,0),VerticalAlignment=VerticalAlignment.Bottom};
+        var parts=BarParts(v);
+        foreach(int j in new[]{2,1,3})
+            if(parts[j]>0)bar.Children.Add(new Border{Height=height*(double)(parts[j]/top),Background=Ink(barColors[j])});
+        for(int j=mix.Length-1;j>=0;j--){
+            decimal share=DisplayShare(parts[0],mix[j],v.Need);
+            if(share>0)bar.Children.Add(new Border{Height=height*(double)(share/top),Background=Ink(colors[j])});
+        }
+        slot.Children.Add(bar);
+        double peak=height*(double)(Math.Max(v.Need,v.Cap)/top);
+        string gap=v.Short>0?"("+Num(v.Short)+")":v.Surplus>0?Num(v.Surplus):"";
+        if(gap!="")slot.Children.Add(BarLabel(gap,GapTone(v),peak+6));
+        else if(h2)slot.Children.Add(BarLabel("All met",Forest,peak+6));
+        return slot;
+    }
     void Chart(PointValue[] year,int m,int key,int[][] rows,string[] names,decimal[][] demand){
         var eligible=ShiftActions(key,rows);
         if(detail!=null)detail.IsOpen=false;
         var colors=names.Length==1?new[]{barColors[0]}:names.Select(EngineColor).ToArray();
         Legend(year,names,colors);
         var plot=Ui<Grid>("Plot");plot.Children.Clear();plot.ColumnDefinitions.Clear();plot.RowDefinitions.Clear();
-        decimal max=Math.Max(1,year.Max(v=>Math.Max(v.Need,v.Cap)));
-        decimal step=(decimal)Math.Pow(10,Math.Floor(Math.Log10((double)max/4)));
-        decimal unit=new[]{1m,1.5m,2m,2.5m,3m,4m,5m,6m,8m,10m}.First(n=>n*step*4>=max)*step;
-        decimal top=unit*4;
+        decimal top=ChartCeiling(year.Max(v=>Math.Max(v.Need,v.Cap)));
+        decimal unit=top/4;
         double w=Ui<StackPanel>("Page").ActualWidth;
         int columns=w<470?3:w<750?6:12;
         double h=columns==12?218:154;
-        const double head=30;
+        const double head=BarHead;
         for(int row=0;row<12/columns;row++)plot.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
         plot.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(Math.Max(60,Num(top).Length*8+14))});
         for(int i=0;i<columns;i++)plot.ColumnDefinitions.Add(new ColumnDefinition());
@@ -339,22 +368,8 @@ public partial class Planner {
         }
         for(int i=0;i<12;i++){
             int index=i;var v=year[i];var body=new StackPanel();
-            var g=new Grid{Height=h+head};
-            double peak=h*(double)(Math.Max(v.Need,v.Cap)/top);
-            var bar=new StackPanel{MaxWidth=54,Margin=new Thickness(5,0,5,0),VerticalAlignment=VerticalAlignment.Bottom};
-            var parts=BarParts(v);
-            foreach(int j in new[]{2,1,3})
-                if(parts[j]>0)bar.Children.Add(new Border{Height=h*(double)(parts[j]/top),Background=Ink(barColors[j])});
-            for(int j=names.Length-1;j>=0;j--){
-                decimal share=DisplayShare(parts[0],demand[j][i],v.Need);
-                if(share>0)bar.Children.Add(new Border{Height=h*(double)(share/top),Background=Ink(colors[j])});
-            }
-            g.Children.Add(bar);
-            string tone=v.Short>0?Scarlet:v.Surplus>0?Forest:Muted;
-            string gap=v.Short>0?"("+Num(v.Short)+")":v.Surplus>0?Num(v.Surplus):"";
-            if(gap!="")g.Children.Add(BarLabel(gap,tone,peak+6));
-            else if(key==14)g.Children.Add(BarLabel("All met",Forest,peak+6));
-            body.Children.Add(g);
+            string tone=GapTone(v);
+            body.Children.Add(DemandBar(v,demand.Select(line=>line[i]).ToArray(),colors,h,top,5,key==14));
             if(year.Any(point=>point.Cap!=year[0].Cap))body.Children.Add(new Viewbox{Child=Label(Num(v.Cap),12,Purple,true),Height=17,StretchDirection=StretchDirection.DownOnly});
             var month=Label(months[i].Substring(0,3),14,i==m?Ocean:Navy,i==m);month.TextAlignment=TextAlignment.Center;
             month.Margin=new Thickness(0,8,0,5);body.Children.Add(month);

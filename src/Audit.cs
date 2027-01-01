@@ -163,7 +163,7 @@ public partial class Planner {
             foreach(int i in demandFields){
                 run.Scope=FieldTitle(i);run.K=inputLines[i];
                 if(i==27||i==28)run.Check("GRW02",x[i],raw[i]);
-                else run.Check("GRW01",x[i],Math.Abs(overrides[m,i]??raw[i]),growth== -100&&overrides[m,i]<0?0:growth);
+                else run.Check("GRW01",x[i],Math.Abs(overrides[m,i]??raw[i]),IsActual(m)||growth== -100&&overrides[m,i]<0?0:growth);
             }
             for(int i=0;i<raw.Length;i++)if(raw[i]>=0&&baseline[m][i]>=0&&raw[i]!=baseline[m][i]){
                 run.Scope=FieldTitle(i);run.K=inputLines[i];
@@ -437,6 +437,8 @@ public partial class Planner {
                 if(e.Value.Contains(NoReference)){r.Skip(demandFields.Contains(i)?"IMP01":"IMP02",NoReference);continue;}
                 if(demandFields.Contains(i)){
                     r.Check("IMP01",parsed,parsed);
+                    if(e.Attribute("reconcile")!=null)
+                        r.Check("IMP08",parsed,Numbers((string)e.Attribute("reconcile")).Select(n=>(decimal)n).ToArray());
                     if(e.Value.StartsWith("Sheet 4")){
                         var nums=Regex.Matches(e.Value,@"\(([0-9,]+)\)").Cast<Match>().Select(t=>decimal.Parse(t.Groups[1].Value,CultureInfo.InvariantCulture)).ToArray();
                         if(nums.Length>0)r.Check("IMP06",parsed,nums);

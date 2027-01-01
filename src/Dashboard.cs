@@ -155,7 +155,7 @@ public partial class Planner {
                 var input=inputs[i]=new TextBox{IsReadOnly=k>=3,MinHeight=38,Padding=new Thickness(8,0,8,0),VerticalContentAlignment=VerticalAlignment.Center,TextAlignment=TextAlignment.Right};
                 AutomationProperties.SetName(input,sections[k]+" "+EditorName(i));
                 input.TextChanged+=delegate{
-                    if(loading)return;
+                    if(loading||IsActual(period.SelectedIndex))return;
                     dirty=true;
                     int month=period.SelectedIndex;
                     if(i==17&&Valid(input.Text))SetLcvZd(month,int.Parse(input.Text));
@@ -229,7 +229,7 @@ public partial class Planner {
         var metrics=Ui<UniformGrid>("TrialMetrics");metrics.Children.Clear();
         int m=period.SelectedIndex,key=Ui<ComboBox>("ImpactLine").SelectedIndex;
         var workingRow=Working(m);
-        Txt("TrialNote").Text="Save scenario keeps a separate copy in Revision History.";
+        Txt("TrialNote").Text=IsActual(m)?"Actual month · Demand is locked. Growth applies to projections only.":"Save scenario keeps a separate copy in Revision History.";
         for(int i=0;i<inputs.Length;i++){
             int prior=EditorUnits(workingRow,i),now;
             bool changed=inputs[i].Text!=(prior<0?"":prior.ToString());
@@ -360,19 +360,20 @@ public partial class Planner {
     void Notice(string message){
         var t=Txt("Notice");t.Text=message;t.Visibility=String.IsNullOrEmpty(message)?Visibility.Collapsed:Visibility.Visible;
     }
+    const string PlanFilter="Excel or PowerPoint|*.xlsx;*.xls;*.pptx;*.ppt|PowerPoint (*.pptx, *.ppt)|*.pptx;*.ppt|Excel (*.xlsx, *.xls)|*.xlsx;*.xls";
     void Pick(bool capacity=false){
         if(busy)return;
         if(savedCapacity==null)capacity=true;
-        string filter=capacity?"Capacity sheet (Excel)|*.xls;*.xlsx":
-            "PowerPoint or Excel demand|*.pptx;*.ppt;*.xlsx;*.xls|PowerPoint (*.pptx, *.ppt)|*.pptx;*.ppt|Excel demand (*.xlsx, *.xls)|*.xlsx;*.xls";
-        if(savedCapacity!=null)filter+="|Map selected monthly fields (Excel)|*.xlsx";
+        string filter=PlanFilter;
+        if(savedCapacity!=null)filter+="|Map monthly fields (Excel or PowerPoint)|*.xlsx;*.pptx;*.ppt";
         if(capacity&&source!=null)filter+="|Full workbook (both inputs)|*.xlsx";
         var dialog=new Microsoft.Win32.OpenFileDialog{Title=capacity?"Import capacity":"Import demand",Filter=filter};
         if(dialog.ShowDialog(this)!=true)return;
-        bool full=capacity&&dialog.FilterIndex==3;
-        ImportFile(dialog.FileName,capacity&&!full,full,true,dialog.FilterIndex==(capacity?2:4));
+        bool full=capacity&&dialog.FilterIndex==5;
+        ImportFile(dialog.FileName,capacity&&!full,full,true,dialog.FilterIndex==4);
     }
     void Activate(int[][] demand,string file){
+        activeKind=workingKind;ClearComparison();
         siteWeights=new int[12][];baseSites=new int[12][];
         overrides=new decimal?[12,fields.Length];baseOverrides=new decimal?[12,fields.Length];legacyShift=0;scenarioEvidence=null;scenarioValues=null;baselineVersion=loadedVersion=RuleVersion;scenarioDemand=scenarioCapacity=null;sample=demand;dirty=false;trialTitle="Working plan";baseline=CopyPlan(sample??source);
         CaptureSettings();SetGrowth(0);baseShifts=Schedule(2);shifts=Schedule(2);baseGrowth=0;
@@ -395,7 +396,7 @@ public partial class Planner {
         if(savedCapacity==null)throw new InvalidDataException("Import capacity before demand.");
         if(!capacity&&!full)for(int m=0;m<12;m++)foreach(int i in capacityFields)rows[m][i]=savedCapacity[m][i];
         string diff=baseline==null?"Initial demand import":Difference(rows,Schedule(2),0,dispatch,capacity?baseSites:new int[12][],new decimal?[12,fields.Length]);
-        if(!capacity){demandName=file;inputNote=note;}
+        if(!capacity){demandName=file;inputNote=note;workingKind=pendingKind;}
         var retainedSites=baseSites;
         source=rows;
         Activate(rows,demandName);
@@ -407,20 +408,25 @@ public partial class Planner {
         if(new Uri(path).IsUnc){Notice("Choose a file on this computer.");return;}
         string ext=Path.GetExtension(path).ToLowerInvariant();
         if(ext!=".xls"&&ext!=".xlsx"&&ext!=".pptx"&&ext!=".ppt"){Notice("Choose PowerPoint or Excel.");return;}
-        if(!explicitKind&&(ext==".xls"||ext==".xlsx")){
+        if(!explicitKind){
             if(savedCapacity==null)capacity=true;
             else{
-                var choice=MessageBox.Show(this,"Import capacity? Choose No to import demand.","Excel input",MessageBoxButton.YesNoCancel);
-                if(choice==MessageBoxResult.Cancel)return;
-                capacity=choice==MessageBoxResult.Yes;
+                var choices=new StackPanel();
+                var mode=Choice(choices,"Import as",230,new[]{"Demand plan","Capacity"},0);
+                if(!Dialog("Choose input",choices,"Continue"))return;
+                capacity=mode.SelectedIndex==1;
             }
         }
         if(savedCapacity==null&&(!capacity||mapping||full)){Notice("Import capacity first.");return;}
+        if((mapping&&ext==".xls")||full&&ext!=".xlsx"){Notice("Use .xlsx for combined inputs or .xlsx / .pptx for mapping.");return;}
         if(full&&source==null){Notice("Import demand separately using your saved capacity.");return;}
         if((dirty||trialTitle.StartsWith("Scenario")||trialTitle.StartsWith("Saved"))&&MessageBox.Show(this,"Discard the temporary scenario and import into the working plan?","Review import",MessageBoxButton.OKCancel)!=MessageBoxResult.OK)return;
         busy=true;root.IsEnabled=false;Notice("Reading "+Path.GetFileName(path)+"…");
         try{
             if(invalid>=0&&!full)throw new InvalidDataException("Correct temporary edits in "+months[invalid]+" first.");
+            await Task.Run(()=>ValidatePlanFile(path));
+            pendingKind=capacity?workingKind:SelectPlanType(path);
+            if(pendingKind==null){Notice("");return;}
             var current=source==null?savedCapacity:CopyPlan(baseline);
             if(capacity&&!full&&!mapping){
                 var draft=await Task.Run(()=>ReadCapacityFile(path));
@@ -434,8 +440,8 @@ public partial class Planner {
             }
             parsedInputs=parsedDemand=null;importTrace.Clear();mappedImport=mapping;string mappedNote="";int[][] rows;
             if(mapping){
-                var sheets=await Task.Run(()=>ReadMappingSheets(path));
-                rows=MapFields(sheets,current,capacity,out mappedNote);
+                var sheets=await Task.Run(()=>ext==".xlsx"?ReadMappingSheets(path):SlideSheets(path));
+                rows=MapFields(sheets,!capacity&&ActualMonths(pendingKind)>0?CopyPlan(current,true):current,capacity,out mappedNote);
                 if(rows==null){Notice("Mapping cancelled. Working plan unchanged.");return;}
             }else rows=await Task.Run(()=>{
                 if(full)return ReadBookInputs(path,null,importTrace);
@@ -448,15 +454,34 @@ public partial class Planner {
             });
             string note=mapping?mappedNote:full?"Legacy workbook. A6, P15 and ZD30 already contain combined volumes. Leave additional source fields at zero.":
                 capacity?(current==null?"Capacity only. Import demand next.":"Capacity sheet only. Current demand retained."):
-                ext==".pptx"||ext==".ppt"?"All source totals reconciled. PSB P15 and all ZD30 sources route to LCV. PSB A6 routes to Auto.":
+                importTrace.ContainsKey("Summary/GRANDTOTAL")?"All source totals reconciled. PSB P15 and all ZD30 sources route to LCV. PSB A6 routes to Auto.":
                 "Demand sheet. Missing optional source columns start at zero. Check combined quantities before applying.";
+            if(!capacity){
+                if(mapping&&ActualMonths(pendingKind)>0&&demandFields.Take(10).Any(i=>!importTrace.ContainsKey(i+"@0")))
+                    throw new InvalidDataException("MPB requires all ten core demand fields. Map every field before locking actuals.");
+                if(mapping&&ActualMonths(pendingKind)>0)
+                    foreach(int i in demandFields.Where(i=>!importTrace.ContainsKey(i+"@0")))importTrace[i.ToString()]="Optional split absent · zero";
+                if(importTrace.ContainsKey("section"))note=importTrace["section"];
+                note=PlanTitle(pendingKind)+"   ·   "+PeriodRule(pendingKind)+"\n"+note;
+            }
             if(!Review(rows,Path.GetFileName(path),note,mapping?3:full?0:capacity?2:1)){Notice("Import cancelled. Current plan unchanged.");return;}
+            if(!capacity&&!full){
+                var duplicate=HistoryRows().FirstOrDefault(e=>{
+                    if((string)e.Attribute("kind")!="Demand import"||SavedKind(e)!=pendingKind)return false;
+                    var saved=Rows(e);
+                    return Enumerable.Range(0,12).All(m=>demandFields.All(i=>rows[m][i]==saved[m][i]));
+                });
+                if(duplicate!=null){
+                    var text="Same demand as "+(string)duplicate.Attribute("demand")+" ("+(string)duplicate.Attribute("when")+"). Save a new revision with this file’s source evidence?";
+                    if(MessageBox.Show(this,text,"Matching plan",MessageBoxButton.OKCancel)!=MessageBoxResult.OK){Notice("Import cancelled.");return;}
+                }
+            }
             AcceptImport(rows,path,capacity,full,note);
         }catch(Exception e){
             Record("Import failed",Path.GetFileName(path)+" · 0 applied · "+e.Message,false);
-            Notice("Import failed. "+e.Message);
+            Notice("Import failed. "+e.Message+(!capacity&&!mapping?" For different labels or layouts, choose Map monthly fields in the file type list.":""));
             Viewport.ScrollToTop();
-        }finally{busy=false;root.IsEnabled=true;}
+        }finally{pendingKind=GenericPlan;busy=false;root.IsEnabled=true;}
     }
     static bool Valid(string text){
         int v;return int.TryParse(text,NumberStyles.None,CultureInfo.InvariantCulture,out v)&&v<=9999999;

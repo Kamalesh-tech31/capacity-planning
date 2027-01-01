@@ -33,7 +33,7 @@ try {
         ($parts -join '|')+'|'+$code[$index].Trim()
     }
     Set-Content -LiteralPath $catalog -Value $records -Encoding UTF8
-    & "$f\csc.exe" "/resource:$catalog,FormulaCatalog" /nologo /platform:x86 /target:winexe $options /codepage:65001 "/lib:$f\WPF" /reference:PresentationCore.dll,PresentationFramework.dll,WindowsBase.dll,System.Xaml.dll,System.IO.Compression.dll,System.Xml.Linq.dll,System.Data.dll /resource:Dashboard.xaml,Dashboard.xaml Planner.cs DemandScenario.cs Dashboard.cs Charts.cs Monthly.cs Workspace.cs Imports.cs Review.cs Scenario.cs History.cs Mapping.cs Breakdown.cs Capacity.cs LogicRules.cs Inference.cs Audit.cs AuditView.cs AuditExport.cs
+    & "$f\csc.exe" "/resource:$catalog,FormulaCatalog" /nologo /platform:x86 /target:winexe $options /codepage:65001 "/lib:$f\WPF" /reference:PresentationCore.dll,PresentationFramework.dll,WindowsBase.dll,System.Xaml.dll,System.IO.Compression.dll,System.Xml.Linq.dll,System.Data.dll /resource:Dashboard.xaml,Dashboard.xaml Planner.cs DemandScenario.cs Plans.cs Comparison.cs SectionImport.cs Dashboard.cs Charts.cs Monthly.cs Workspace.cs Imports.cs Review.cs Scenario.cs History.cs Mapping.cs Breakdown.cs Capacity.cs LogicRules.cs Inference.cs Audit.cs AuditView.cs AuditExport.cs
     if ($LASTEXITCODE) { throw "Compilation failed" }
 } finally {
     if ($catalog) { Remove-Item -LiteralPath $catalog -ErrorAction SilentlyContinue }
