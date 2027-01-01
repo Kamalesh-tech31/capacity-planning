@@ -92,7 +92,6 @@ public partial class Planner {
         }
     }
     ResourceValue ResourceAt(int key,int[] raw,MonthPlan plan){
-        if(key==14&&raw[29]<0)return new ResourceValue{Key=key,Name=lineNames[key],Need=Adjusted(raw,plan.Month)[5],Unknown=true};
         var point=At(raw,plan,key);
         decimal support=point.Support;
         return new ResourceValue{Key=key,Name=lineNames[key],Need=point.Need,Cap=point.Cap,Support=support,Short=point.Short,Surplus=point.Surplus};
@@ -305,7 +304,7 @@ public partial class Planner {
             var parts=k==3?plan.North:plan.South;
             return "H4 "+Num(parts[0])+" + H6 2V "+Num(parts[1])+" + H6 4V "+Num(parts[2]);
         }
-        if(k==5||k==6)return "A6 "+Num(AShare(x[4]+x[24],k==5))+" + A4 slots "+Num(Slots(AShare(x[3],k==5),k==5?124:142));
+        if(k==5||k==6)return "A6 "+Num(plan.Sites[k==5?12:14])+" + A4 slots "+Num(Slots(plan.Sites[k==5?9:11],k==5?124:142));
         if(k==7||k==8)return "P15 "+Num(x[16])+" + PSB "+Num(x[25]);
         if(k==9||k==10)return "ZD30 "+Num(x[17])+" + MHCV "+Num(x[26])+" + PSB "+Num(x[44]);
         if(k==13)return "H2 "+Num(x[5])+" + H4 "+Num(x[6])+" + H6 "+Num(x[7]);

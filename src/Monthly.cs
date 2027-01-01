@@ -23,9 +23,9 @@ public partial class Planner {
     }
     sealed class AAllocation {
         public readonly int A4,A6,Built4,Built6,Reserved;
-        public AAllocation(int[] x,bool north,int available,bool first){
+        public AAllocation(int[] sites,bool north,int available,bool first){
             int factor=north?124:142;
-            A4=AShare(x[3],north); A6=AShare(x[4]+x[24],north);
+            A4=sites[north?9:11]; A6=sites[north?12:14];
             int reserved=Reserved=first?0:Math.Min(A6,available);
             Built4=Math.Min(A4,(available-reserved)*factor/100);
             Built6=Math.Min(A6,available-Slots(Built4,factor));
@@ -35,6 +35,7 @@ public partial class Planner {
         return flow==0?"No IUT required":(flow>0?"IUT · South → North   ":"IUT · North → South   ")+Num(Math.Abs(flow))+" engines";
     }
     sealed class MonthPlan {
+        public readonly int[] Sites;
         public readonly int[] North,South,PnrBuilt,SouthBuilt,Sent,PsbBuilt;
         public readonly AAllocation ANorth,ASouth;
         public readonly int Pnr,H1,Ennore,Transfer,Reverse;
@@ -73,7 +74,7 @@ public partial class Planner {
             Shifts.Add(line);return three;
         }
         public readonly int Month;
-        public MonthPlan(int[] x,bool auto,Orders order=null,int[] schedule=null,int month=0) {
+        public MonthPlan(int[] x,bool auto,Orders order=null,int[] schedule=null,int month=0,int[] weights=null) {
             Month=month;
             order=order??new Orders();
             // An explicit shift fixes the limits before dispatch. Single limits stay fixed.
@@ -85,7 +86,8 @@ public partial class Planner {
                     x[l.Two]=x[l.Three]=value;
                 }
             }
-            North=Split(x);
+            Sites=Distribution(x,weights);
+            North=new[]{Sites[0],Sites[3],Sites[6]};
             South=Enumerable.Range(0,3).Select(i=>x[i]-North[i]).ToArray();
             int n=North.Sum(),s=South.Sum();
             BaseShort=Math.Max(0,n-Base(x[8],x[32]));
@@ -106,7 +108,7 @@ public partial class Planner {
             Transfer=Sent.Sum();
             ToSouth=Allocate(South.Zip(SouthBuilt,(need,built)=>need-built).ToArray(),auto?Pnr-PnrBuilt.Sum():0,order.Auto);
             Reverse=ToSouth.Sum();
-            int an=Equivalent(x,true),asouth=Equivalent(x,false);
+            int an=Sites[12]+Slots(Sites[9],124),asouth=Sites[14]+Slots(Sites[11],142);
             int p15=x[16]+x[25],zd=Zd(x);
             int psbCap=Capacity(x[30],x[31],Psb(x),auto,"H1 (PSB)");
             if(order.Psb!=null)PsbBuilt=Allocate(new[]{x[5],x[6],x[7]},psbCap,order.Psb);
@@ -122,13 +124,12 @@ public partial class Planner {
                 new Load(zd,Capacity(x[43],x[20],zd,auto,"ZD30 machining")),
                 new Load(zd,Capacity(x[21],x[38],zd,auto,"H1 (ZD30)")),
                 new Load(x[0]+x[6],x[22]),new Load(x[3],x[23]),new Load(Psb(x),psbCap)};
-            ANorth=new AAllocation(x,true,(int)Lines[5].capacity,order.A4First);
-            ASouth=new AAllocation(x,false,(int)Lines[6].capacity,order.A4First);
+            ANorth=new AAllocation(Sites,true,(int)Lines[5].capacity,order.A4First);
+            ASouth=new AAllocation(Sites,false,(int)Lines[6].capacity,order.A4First);
             if(auto)RouteA(Lines[5].Gap>0,order.A4First);
             var risks=new List<string>();
             foreach(int i in new[]{0,1,2,7,9,11,12})if(Lines[i].Gap<0)risks.Add(resources[i]+" shortfall of "+Num(-Lines[i].Gap));
-            if(x[29]<0)risks.Add("H2 BOF limit unspecified");
-            else if(x[5]>x[29])risks.Add("H2 BOF shortfall of "+Num(x[5]-x[29]));
+            if(x[29]>=0&&x[5]>x[29])risks.Add("H2 BOF shortfall of "+Num(x[5]-x[29]));
             SupplyWarning=risks.Count==0?"":"Supply checks   ·   "+String.Join("  ·  ",risks);
         }
         public string NorthText {

@@ -51,7 +51,7 @@ public partial class Planner {
         summary.Add("Interpretation","Checks compare formula results with the captured plan. Passing arithmetic does not approve business assumptions.");
         summary.Add("Evidence","Source checks use retained import evidence. References may be incomplete. No original files are attached.");
         summary.Add("Units","Engines unless stated. A assembly loads use A6 slots. Percentages use percentage points. Fiscal periods start at April = 1.");
-        summary.Add("Scope notes","Unknown H2 limits are excluded from known shortfalls. Group totals cover all plants. Empty values are unavailable.");
+        summary.Add("Scope notes","Blank H2 limits match monthly demand. Group totals cover all plants. Empty values are unavailable.");
         var register=new Sheet("Formula register","ID","Calculation","Formula","Excel template","C# method","C# expression","Input formulas","Status","Explanation");
         var usage=new Sheet("Formula usage","ID","Calculation","Screen","Component","Relationship");
         foreach(var f in formulas){

@@ -12,7 +12,7 @@ public partial class Planner {
         {"original","Overview / Original demand"},{"capacity","Overview / Capacity"},{"service","Overview / Serviced demand"},
         {"util","Overview / Utilization"},{"surplus","Overview / Surplus"},{"short","Overview / Shortfall"},
         {"plot","Overview / Monthly chart and tooltip"},{"shift","Overview / Month shift control"},
-        {"strip","Overview / North monthly shortfall strip"},{"ring","Overview / Demand coverage ring"},
+        {"ring","Overview / Demand coverage ring"},
         {"lines","Overview / All lines · assigned load"},{"balance","Overview / H assembly balance"},
         {"transfer","Overview / IUT"},{"insight","Overview / Months with shortfalls"},
         {"demand","Overview / Monthly demand bar"},{"growth","Overview / Demand increase"},
@@ -251,7 +251,7 @@ public partial class Planner {
         return t.Rule.Id!="KPI07"||id=="GRW01"||lineIds[t.Line]==id;
     }
     static bool AppliesAt(string key,int line){
-        if(key=="strip")return line==3;
+        if(key=="heat"&&!heatKeys.Contains(line))return false;
         if(new[]{"transfer","balance","trialTransfer"}.Contains(key))return line>=3&&line<=6;
         if(line==14&&(key=="annualView"||key=="advice"||key=="heat"||key=="shift"||key=="plot"||key=="ring"||key=="insight"||metricTargets.Contains(key)))return false;
         return true;
@@ -265,7 +265,7 @@ public partial class Planner {
         if(key=="history"||key=="revisions"){
             scenarioHistory=key=="revisions";Navigate(4);target=Ui<StackPanel>("Entries").Children[0] as FrameworkElement;
         }else if(key=="heat"||key=="heatSummary"){
-            ruleLine=k;ruleMonth=m;resourceBox.SelectedIndex=k;Navigate(3);
+            ruleLine=k;ruleMonth=m;Navigate(3);
             target=key=="heat"?(FrameworkElement)ruleCell:Ui<StackPanel>("Heat");
         }else if(locations[key].StartsWith("Breakdown")){
             ChooseGroup(group>=0?group:Array.FindIndex(groupKeys,set=>set.Contains(k)));
@@ -298,21 +298,22 @@ public partial class Planner {
                     if(site!=null)index=site.Three;
                 }
                 if(index<0)index=routes[k][0];
-                SelectEditor(index==27||index==28?3:demandFields.Contains(index)?0:k>=11&&k!=13?3:groupKeys[4].Contains(k)?2:1);
-                target=inputs[index];
+                SelectEditor(0);
+                if(!demandFields.Contains(index)||index==27||index==28)index=routes[k][0];
+                target=inputs[index==26?17:index];
             }else if(key=="trialAdvice")target=Ui<Border>("TrialAdvice");
             else if(key=="trialTransfer")target=Ui<StackPanel>("ImpactChart");
             else target=(FrameworkElement)Ui<UniformGrid>("TrialMetrics").Children[key=="total"?0:key=="trialDemand"?1:key=="trialCap"?2:3];
         }else{
             if(key=="lines")Ui<CheckBox>("Filter").IsChecked=false;
-            OpenLine(k==14?11:k,m);
+            OpenLine(k,m);
             int metric=Array.IndexOf(metricTargets,key);
             if(key=="annualView"){viewBox.SelectedIndex=1;target=Ui<UniformGrid>("Metrics");}
             else if(key=="advice")target=Ui<StackPanel>("OverviewAdvice");
             else if(metric>=0)target=metricButtons[metric];
             else if(key=="lines")target=Ui<StackPanel>("Lines").Children.OfType<FrameworkElement>().FirstOrDefault(t=>Equals(t.Tag,k))??Ui<StackPanel>("Lines");
             else if(key=="plot"||key=="demand"||key=="shift")target=Ui<Grid>("Plot").Children.OfType<FrameworkElement>().FirstOrDefault(t=>Equals(t.Tag,key=="shift"?"shift"+m:"month"+m))??Ui<Grid>("Plot");
-            else if(key=="strip")target=(FrameworkElement)Ui<UniformGrid>("Coverage").Children[m];
+
             else if(key=="transfer"||key=="balance"){
                 target=Ui<FrameworkElement>(k==3||k==4?"TransferCard":"LineCard");
             }

@@ -210,7 +210,9 @@ public partial class Planner {
         if(i==17)return "ZD30 (base)";
         if(i==4)return "A6 (base)";
         if(i<5)return "Auto "+fields[i];
-        if(i>=8&&i<=12)return fields[i]+" 2S";
+        int site=Array.IndexOf(new[]{8,9,10,30,11,12,32,33,34,31,35,36},i);
+        if(site>=0)return new[]{"H - Engine North (PNR)","H - Engine South (H1)","H - Engine South (ENR)",
+            "H - PSB (H1)","A - Engine North (PNR)","A - Engine South (ENR)"}[site%6]+(site<6?" 2S":" 3S");
         if(i>=13&&i<=15)return fields[i]+" 3S";
         return fields[i];
     }

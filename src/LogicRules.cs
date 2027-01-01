@@ -20,14 +20,14 @@ public partial class Planner {
         new Rule("CAPACITY","Capacity and shifts","Use the selected monthly limit. A single available limit stays fixed. H1 and Ennore share a schedule but resolve limits independently."),
         new Rule("SERVICED","Serviced demand","Local demand met within the effective limit. Exports are excluded from local service."),
         new Rule("UTILIZATION","Utilization","Local demand divided by installed capacity can exceed 100%. A zero limit gives no ratio."),
-        new Rule("SURPLUS","Surplus","Unused capacity after dispatch. Group totals sum each line’s surplus separately from shortfalls."),
-        new Rule("SHORTAGE","Shortfall","Local demand left unmet after dispatch. Surplus on unrelated lines cannot cancel a shortfall."),
+        new Rule("SURPLUS","Surplus","Unused capacity after dispatch. Overview nets the selection. Breakdown sums each line’s surplus separately."),
+        new Rule("SHORTAGE","Shortfall","Local demand left unmet after dispatch. Overview shows the net gap. Heatmap tests each displayed line separately."),
         new Rule("MAPPING","Demand mapping","Check April to March and whole units. FY27 presentations reconcile monthly summaries and annual totals. SPD engines and blocks are references only."),
         new Rule("ROUTING","Engine routing","PSB A6 joins Auto. PSB P15 and all ZD30 join LCV. Only H2, H4 and H6 use shared PSB assembly. Count each source once."),
-        new Rule("REGIONS","Regional allocation","H North takes half rounded up cumulatively in H4, H6 2V, H6 4V order. A4 and pooled A6 each use floor((3 × quantity + 2) / 5) for North. South takes each remainder."),
+        new Rule("REGIONS","Regional allocation","Plant-wise changes override these defaults for the selected family and month. H North takes half rounded up cumulatively in H4, H6 2V, H6 4V order. H1 takes 60% of the South remainder and Ennore takes the rest, giving 50% PNR, 30% H1 and 20% Ennore. A4 and pooled A6 each use floor((3 × quantity + 2) / 5) for North. South takes each remainder."),
         new Rule("H_TRANSFER","IUTs","H-Series and A-Series serve local demand first. Either region can supply the other. A4 uses the supplying plant’s factor. Annual IUT sums monthly shipments."),
         new Rule("A_SLOTS","Assembly conversion","Each A6 requires one slot. Round A4 × 100 / 124 up in North and A4 × 100 / 142 up in South."),
-        new Rule("SUPPLY","Machining and BOF","Machining and outside supply are separate checks. Their shortfalls do not reduce assembly automatically. Unknown H2 supply is excluded from known gaps."),
+        new Rule("SUPPLY","Machining and BOF","Machining and outside supply are separate checks. Their shortfalls do not reduce assembly automatically. Blank H2 limits match monthly demand. An explicit zero remains zero."),
         new Rule("COVERAGE","Demand coverage","Serviced demand divided by local demand. Zero demand gives no ratio."),
         new Rule("ASSIGNED","Assigned load","Work sent out reduces the local assignment. Incoming work increases the producing site’s load.")
     };
@@ -235,13 +235,14 @@ public partial class Planner {
             step("FY planned engines",Num(auto)+" + "+Num(lcv)+" + "+Num(psb),Num(auto+lcv+psb),"Auto + LCV + PSB");
             step("FY with SPD",Num(auto+lcv+psb)+" + "+Num(spd),Num(auto+lcv+psb+spd),"Excludes blocks");
         }
-        if(id==0||growth!=0)step("Original demand",RouteText(k,raw,growth==0?p:new MonthPlan(raw,true,orders,shifts,m)),Num(v.Original),"Before growth");
+        if(id==0||growth!=0)step("Original demand",RouteText(k,raw,growth==0?p:new MonthPlan(raw,true,orders,shifts,m,siteWeights[m])),Num(v.Original),"Before growth");
         if(growth!=0)step("Growth","Round each eligible field to whole engines, ties away from zero. Exclude SPD.", Signed(growth)+"%","What-if");
         if(h){
             int cumulative=0;
             for(int j=0;j<3;j++){
                 int last=cumulative;cumulative+=x[j];
-                step(FieldTitle(j),"ceil("+Num(cumulative)+" / 2) − ceil("+Num(last)+" / 2)",Num(p.North[j]),"North share");
+                if(HasWeights(siteWeights[m],j))step(FieldTitle(j),"PNR "+Num(p.North[j])+"  ·  H1 "+Num(p.Sites[j*3+1])+"  ·  Ennore "+Num(p.Sites[j*3+2]),Num(p.North[j]),"Plant allocation · North");
+                else step(FieldTitle(j),"ceil("+Num(cumulative)+" / 2) − ceil("+Num(last)+" / 2)",Num(p.North[j]),"North share");
             }
             step("North demand",RouteText(3,x,p),Num(p.North.Sum()),"Regional split");
             step("South demand",RouteText(4,x,p),Num(p.South.Sum()),"Remainders");
@@ -251,6 +252,7 @@ public partial class Planner {
                 foreach(int field in new[]{3,4}){
                     int count=field==3?x[3]:x[4]+x[24];
                     string expr="floor((3 × "+Num(count)+" + 2) / 5)";
+                    if(HasWeights(siteWeights[m],field))expr="PNR allocation "+Num(p.Sites[field*3]);
                     step(field==3?"A4":"Pooled A6",k==5?expr:Num(count)+" − "+expr,Num(field==3?alloc.A4:alloc.A6),field==3?"Auto":"Base + PSB");
                 }
                 int factor=k==5?124:142;
@@ -261,8 +263,8 @@ public partial class Planner {
         var relevant=limits.Where(l=>inputLines[l.Three]==k||h&&(l.Three==32||l.Three==33||l.Three==34)).ToArray();
         foreach(var l in relevant){
             int line=inputLines[l.Three];
-            decimal limit=l.Three==33?p.H1:l.Three==34?p.Ennore:line==14?raw[29]:p.Lines[line].capacity;
-            step(l.Name,l.Two<0?"Supplier limit":"2S  "+Quantity(raw[l.Two])+"    /    3S  "+Quantity(raw[l.Three]),Quantity(limit),
+            decimal limit=l.Three==33?p.H1:l.Three==34?p.Ennore:line==14?v.Cap:p.Lines[line].capacity;
+            step(l.Name,line==14&&raw[29]<0?"Assumed equal to monthly demand":l.Two<0?"Supplier limit":"2S  "+Quantity(raw[l.Two])+"    /    3S  "+Quantity(raw[l.Three]),Quantity(limit),
                 l.Two<0||raw[l.Two]<0||raw[l.Three]<0?limit<0?"Unknown":ShiftLabel(line,m):ShiftLabel(line,m));
         }
         string need=Num(v.Need),cap=Quantity(v.Cap),effective=cap;
@@ -312,7 +314,7 @@ public partial class Planner {
             i=pair.Three;
         }
         int line=inputLines[i];
-        SelectEditor(i==27||i==28?3:demandFields.Contains(i)?0:line==14||line==11||line==12?3:groupKeys[4].Contains(line)?2:1);
+        SelectEditor(0);
         inputs[i].Focus();
     }
     const string RuleVersion="FY27.4",NoReference="Source reference unavailable for this revision.";

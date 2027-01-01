@@ -341,9 +341,11 @@ public partial class Planner {
         var prefs=basePriority;
         var schedule=baseShifts;
         decimal percent=baseGrowth;
-        string changes=Difference(rows,schedule,percent,prefs);
+        string changes=Difference(rows,schedule,percent,prefs,baseSites,baseOverrides);
         SetPriorities(prefs);
+        var retained=baseSites;var amounts=baseOverrides;
         Activate(rows,demandName);
+        baseSites=retained;siteWeights=(int[][])retained.Clone();baseOverrides=amounts;overrides=(decimal?[,])amounts.Clone();
         baseShifts=schedule;shifts=(int[])schedule.Clone();baseGrowth=percent;SetGrowth(percent);
         var included=draft.Rows.Where(r=>!r.Removed).ToArray();
         var focus=included.FirstOrDefault(r=>r.OriginalTwo!=r.Two||r.OriginalThree!=r.Three)??included[0];
@@ -351,7 +353,7 @@ public partial class Planner {
         resourceBox.SelectedIndex=key==14?11:key;
         ShowMonth();
         bool saved=Record("Capacity update",draft.FileName+" · Capacity · "+included.Length+" applied, "+(draft.Rows.Count-included.Length)+" skipped",true,changes);
-        SelectEditor(key==11||key==12||key==14?3:groupKeys[4].Contains(key)?2:1);
+        SelectEditor(0);
         Navigate(1);Ui<ComboBox>("ImpactLine").SelectedIndex=key;
         if(saved)Notice("");else Notice("Capacity was saved. The revision log could not be updated.");
     }
